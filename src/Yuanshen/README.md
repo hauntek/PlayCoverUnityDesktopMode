@@ -86,7 +86,7 @@ InputSystem 键盘，只要把按键写进引擎的按键位图即可。
 
 ### 3.2 NSEvent 采集
 
-`InstallInputSource()` 安装一个 `NSEvent` 本地监视器，处理：
+`InstallInputSource()` 接管 `-[NSApplication sendEvent:]`（与绝区零一致），处理：
 
 - `keyDown` / `keyUp`
 - `flagsChanged`
@@ -108,10 +108,16 @@ NSEvent keyCode
 - GUI 键 `309/310` 不投游戏；
 - 左右 Shift/Ctrl/Alt 通过 `flagsChanged` 的 side mask 分开处理；
 - 没有 `CGEventSourceKeyState` 物理校验，键保持到 `keyUp` 或失焦释放，避免 F1–F12 这类
-  功能键被误判成“已松开”。
+  功能键被误判成“已松开”；
+- 键盘事件**不受“窗口是否 key”影响**：否则会出现“按下时是 key、松开时不是 key”，
+  漏掉 `keyUp` 导致按键卡住；
+- 映射结果超出 `gHeld` 范围（如 F17–F19 对应的 671+）直接放行，不写位图也不越界访问。
 
 `ReapplyKeys()` 每 16ms 把 `gHeld` 里仍按住的键重新写回 `UnityInputState`，防止引擎每帧
-重置 `cur` 位图导致长按键掉线；失焦时 `GcPointerLost()` 会 `ReleaseAllKeys()`。
+重置 `cur` 位图导致长按键掉线。只有 **app 真的退到后台**（`NSApp.isActive` 为假）才清空
+键状态，不再以“窗口是不是 key window”为条件——窗口暂时不是 key 并不代表不能输入，
+否则按住的方向键会被这个 16ms 定时器反复清掉。失焦时 `GcPointerLost()` 还会
+`ReleaseAllKeys()` 兜底。
 
 ## 4. 鼠标视角是怎么转动的
 
