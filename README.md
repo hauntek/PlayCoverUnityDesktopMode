@@ -83,9 +83,10 @@ UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib
 实际使用时不要手动塞进 app，直接用 **PlayCover 4.0.0 或更高版本** 的自定义 dylib 注入：
 
 1. 打开 PlayCover，选中要注入的游戏；
-2. 进入 **设置 → 杂项 → 添加自定义 dylib**；
-3. 选择 `UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib`；
-4. 启动游戏。
+2. 进入 **设置 → 键盘映射 → 关闭键盘映射布局**；
+3. 进入 **设置 → 杂项 → 添加自定义 dylib**；
+4. 选择 `UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib`；
+5. 启动游戏。
 
 PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 
