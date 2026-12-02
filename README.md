@@ -15,7 +15,7 @@
 | 功能 | 实现 |
 |---|---|
 | PC UI + 键位提示 | `MoleMole.Miscs.GetApplicationPlatform` 和 `UnityEngine.Application.get_platform` 改成返回 `WindowsPlayer(2)` |
-| 键盘 | 接管 `-[NSApplication sendEvent:]`（与绝区零一致）→ `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图；按下/抬起成对吞放，避免卡键 |
+| 键盘 | NSEvent sendEvent → `kMacKeys` → `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图；按下/抬起成对吞放，避免卡键 |
 | 鼠标视角 | NSEvent delta × `Screen/view` 比例 → `Input.GetAxis("MouseAxis1/2")` |
 | 鼠标位置 | `INTERNAL_get_mousePosition` 返回窗口内容区换算后的渲染坐标 |
 | 滚轮 | NSEvent `scrollingDeltaX/Y` → `MouseAxis3` / `INTERNAL_get_mouseScrollDelta` |
@@ -32,7 +32,7 @@
 | 键盘绑定 | UnityFramework 文件特征码命中后把 `b.ne` 改成 `b` |
 | 布局分支定位 | 按 `IsShowOnUIInner` 体内第 4 / 第 6 条 `tbnz` 定位并交换目标，不写死偏移 |
 | PC 鼠标兼容 | **不替身** `Foundation.MouseInputEnhancement`：只要虚拟鼠标设备存在，游戏原生指针逻辑即可正常工作 |
-| 键盘 | NSEvent → `kMacKeys` → InputSystem 虚拟键盘位图 + legacy `gIn.key` |
+| 键盘 | NSEvent sendEvent → `kMacKeys` → InputSystem 虚拟键盘位图 + legacy `gIn.key` |
 | 鼠标视角 | NSEvent delta × `Screen/view` → `StateEvent +0x20` → InputSystem `Mouse.current.delta` |
 | 滚轮 | NSEvent `scrollWheel` → InputSystem scroll + `Input.mouseScrollDelta` |
 | 指针锁定 | `Cursor.visible/lockState` → `Il2CppPointerSync` → `CGAssociate(0/1)` |
