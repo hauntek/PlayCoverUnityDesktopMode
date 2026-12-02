@@ -14,7 +14,8 @@
 
 | 功能 | 实现 |
 |---|---|
-| PC UI + 键位提示 | `MoleMole.Miscs.GetApplicationPlatform` 和 `UnityEngine.Application.get_platform` 改成返回 `WindowsPlayer(2)` |
+| PC UI | `MoleMole.Miscs.GetApplicationPlatform` 改成返回 `WindowsPlayer(2)` |
+| 高清模式 | `UnityEngine.Application.get_platform` 改成返回 `WindowsPlayer(2)` |
 | 键盘 | NSEvent sendEvent → `kMacKeys` → `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图；按下/抬起成对吞放，避免卡键 |
 | 鼠标视角 | NSEvent delta × `Screen/view` 比例 → `Input.GetAxis("MouseAxis1/2")` |
 | 鼠标位置 | `INTERNAL_get_mousePosition` 返回窗口内容区换算后的渲染坐标 |
