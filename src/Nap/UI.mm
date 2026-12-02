@@ -1,4 +1,4 @@
-// ZZZ PC UI: 布局开关(IsShowOnUIInner) + 键盘绑定补丁 + MouseInputEnhancement 替身后端
+// ZZZ PC UI: 布局开关(IsShowOnUIInner) + 键盘绑定补丁
 // 参考 ZZZDesktopMode 的 PC UI 实现，全部基于 il2cpp_Core
 #include "runtime.h"
 #include <dispatch/dispatch.h>
@@ -6,69 +6,6 @@
 #include <string.h>
 #include <limits.h>
 #include <stdio.h>
-
-typedef struct { float x, y; } DmV2;
-static DmV2 gPos, gLast;
-
-extern "C" void DmShimSetPos(float x, float y) { gPos.x = x; gPos.y = y; }
-extern "C" DmV2 DmShimCurPos(void) { return gPos; }
-extern "C" DmV2 DmShimLastPos(void) { return gLast; }
-extern "C" void DmShimSetLast(DmV2 v) { gLast = v; }
-extern "C" DmV2 DmShimScroll(void) { DmV2 z = {0,0}; return z; }
-extern "C" bool DmShimFalse(void) { return false; }
-extern "C" bool DmShimTrue(void) { return true; }
-extern "C" int32_t DmShimZero(void) { return 0; }
-extern "C" void DmShimNop(void) { }
-
-// adrp x16 / add x16 / br x16：12 字节跳板，不破坏入参寄存器
-static int JumpPatch(void *target, void *fn) {
-    if (!target || !fn) return 0;
-    uintptr_t dst = (uintptr_t)fn, pc = (uintptr_t)target;
-    int64_t delta = (int64_t)(dst & ~(uintptr_t)0xFFF) - (int64_t)(pc & ~(uintptr_t)0xFFF);
-    int64_t imm21 = delta >> 12;
-    if (imm21 < -(1 << 20) || imm21 >= (1 << 20)) return 0;
-    uint32_t w[3];
-    w[0] = 0x90000010u | ((uint32_t)(imm21 & 3) << 29) | ((uint32_t)((imm21 >> 2) & 0x7FFFF) << 5);
-    w[1] = 0x91000210u | ((uint32_t)(dst & 0xFFF) << 10);
-    w[2] = 0xD61F0200u;
-    return Il2CppPagePatch(target, w, 3);
-}
-
-static void ShimMethod(void *klass, const char *name, int argc, void *fn) {
-    const char *none[3] = { NULL, NULL, NULL };
-    Il2CppMethod m = { NULL, NULL };
-    if (!Il2CppFindMethod(klass, name, argc, none, &m) || !m.info) { DmLog("shim: %s 未找到", name); return; }
-    uintptr_t body = Il2CppFollowBranches((uintptr_t)m.code);
-    Il2CppImage fw;
-    if (!body || !Il2CppFindUnityFramework(&fw) || !Il2CppInText(&fw, body, 12)) { DmLog("shim: %s 地址异常", name); return; }
-    if (JumpPatch((void*)body, fn)) DmLog("shim: %s(%p) -> %p", name, (void*)body, fn);
-    else DmLog("shim: %s 跳板越界", name);
-}
-
-void DmShimMouseEnhancement(void) {
-    void *klass = Il2CppClass("Logic.dll", "Foundation", "MouseInputEnhancement");
-    if (!klass) { DmLog("shim: 找不到 MouseInputEnhancement"); return; }
-    const char *nops[] = { "InitAllState", "BeforeProcess", "Advance", "TryAddMouseMovementSample",
-                           "HandlePointerTeleport", "ClearFrameState", "Clear", "SyncAllLastPositionToCurrent" };
-    for (int i = 0; i < 8; i++) ShimMethod(klass, nops[i], 0, (void*)DmShimNop);
-    ShimMethod(klass, "SetEnabledInner", 1, (void*)DmShimNop);
-    ShimMethod(klass, "OnApplicationFocusChanged", 1, (void*)DmShimNop);
-    ShimMethod(klass, "get_CurrentPosition", 0, (void*)DmShimCurPos);
-    ShimMethod(klass, "GetLastPosition", 1, (void*)DmShimLastPos);
-    ShimMethod(klass, "SetLastPosition", 2, (void*)DmShimSetLast);
-    ShimMethod(klass, "get_CurrentScrollDelta", 0, (void*)DmShimScroll);
-    ShimMethod(klass, "GetButtonEventCountCurUpdate", 1, (void*)DmShimZero);
-    ShimMethod(klass, "IncreaseButtonEventCountCurUpdate", 1, (void*)DmShimNop);
-    ShimMethod(klass, "IsButtonEventCountCurUpdateReachMax", 1, (void*)DmShimFalse);
-    ShimMethod(klass, "GetTrackedPointerPressingState", 1, (void*)DmShimFalse);
-    ShimMethod(klass, "SetTrackedPointerPressingState", 2, (void*)DmShimNop);
-    ShimMethod(klass, "GetLastSentPointerPressingState", 1, (void*)DmShimFalse);
-    ShimMethod(klass, "SetLastSendPointerPressingState", 2, (void*)DmShimNop);
-    ShimMethod(klass, "get_EnabledOnPlatform", 0, (void*)DmShimTrue);
-    ShimMethod(klass, "get_Enabled", 0, (void*)DmShimTrue);
-    ShimMethod(klass, "get_SelfEnabled", 0, (void*)DmShimTrue);
-    DmLog("shim: PC 鼠标模块替身已安装");
-}
 
 // ===================== 布局 / 键盘绑定补丁 =====================
 static void *gLayoutCtx = NULL;
@@ -180,12 +117,10 @@ static int PatchKeyboardBinding(void) {
 }
 
 static int DmZzzApplyDesktopLayout(void) {
-    // shim 保留(否则 PC 布局路径 NRE, 游戏 20 秒内退出)
-    DmShimMouseEnhancement();
     if (!gIsShowOnUI.info) DmZzzInit();
     int a = gIsShowOnUI.info ? PatchIsShowOnUIInner() : 0;
     int b = PatchKeyboardBinding();
-    DmLog("ui: 结果 IsShowOnUIInner=%d KeyboardBinding=%d shim=1", a, b);
+    DmLog("ui: 结果 IsShowOnUIInner=%d KeyboardBinding=%d", a, b);
     return (a && b) ? 1 : 0;
 }
 
