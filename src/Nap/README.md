@@ -8,7 +8,7 @@
 | 文件 | 作用 |
 |---|---|
 | [runtime.mm](runtime.mm) | 绝区零入口，只分派：`DmZzzUiStart()` + `DmZzzInputStart()` |
-| [UI.mm](UI.mm) | PC UI：`IsShowOnUIInner` 分支、键盘绑定补丁、`MouseInputEnhancement` 替身 |
+| [UI.mm](UI.mm) | PC UI：`IsShowOnUIInner` 分支、键盘绑定补丁 |
 | [Input.mm](Input.mm) | 输入：legacy Input hooks、InputSystem 虚拟键鼠、NSEvent、键盘、指针策略 |
 | `../runtime.h` | 共享声明与日志宏 |
 | `../Core/il2cpp_Core.*` | il2cpp 锚点/API 解析、指针锁定/显示隐藏/失焦回焦 |
@@ -39,11 +39,13 @@ DmMouseBridgeInit();        // InputSystem 虚拟鼠标/键盘 + CADisplayLink �
 
 ### 2.1 `IsShowOnUIInner` 分支互换
 
-[UI.mm](UI.mm) 在方法体里找两个固定的指令对：
+[UI.mm](UI.mm) 先用 il2cpp 解析出
+`MoleMole.LayoutPlatformSettingContext.IsShowOnUIInner`，再在方法体里按**出现顺序**
+收集 `tbnz w0,#0`：
 
 ```text
-A: tbnz w0,#0 ; ldr  w0,[x19,#0x24]
-B: tbnz w0,#0 ; add  x8,x21,#0x38,lsl#12
+A = 第 4 条    B = 第 6 条    第 3 条用于校验
+校验：A 的目标 != B 的目标，且第 3 条与第 6 条同目标
 ```
 
 它们分别对应手机布局/PC 布局的两个分支。补丁做的是**交换两个分支的目标**：
@@ -53,24 +55,26 @@ A 的 tbnz -> 改成 cbnz，目标取 B 原目标
 B 的 tbnz -> 改成 tbnz，目标取 A 原目标
 ```
 
-这样不写死函数地址，也不依赖方法在二进制里的偏移；命中后打印：
+为什么不写死偏移：`+0x168 / +0x1ac` 只在 3.3.1~3.4.0 成立，2.8.0~3.2.0 是
+`+0x194 / +0x1e0`；而“第几条 tbnz + 目标关系”从 2.8.0 到 3.4.0 没变过。
+
+命中后打印：
 
 ```text
 ui: IsShowOnUIInner 补丁(体内+0x168/0x1ac) 37000d20->35000ea0, ...
 ```
 
-### 2.2 `MouseInputEnhancement` 替身
+### 2.2 为什么不替身 `MouseInputEnhancement`
 
-PC 布局路径会访问 `Foundation.MouseInputEnhancement`，如果它仍是手机逻辑，
-容易出现空引用/20 秒内退出。`DmShimMouseEnhancement()` 把它的关键方法替换成安全的替身：
+早期版本会把 `Foundation.MouseInputEnhancement` 的 25 个方法替换成 `nop / false / 0`，
+理由是“不替身会在 20 秒内空引用退出”。实测结论相反：
 
-- 生命周期/状态类方法 -> `DmShimNop` / `DmShimZero` / `DmShimFalse` / `DmShimTrue`
-- `get_CurrentPosition` -> `DmShimCurPos`
-- `GetLastPosition` / `SetLastPosition` -> `DmShimLastPos` / `DmShimSetLast`
-- `get_CurrentScrollDelta` -> `DmShimScroll`
-- 按键计数/按压状态 -> 安全的 false/0
+- 只要 InputSystem 里**存在虚拟鼠标设备**（`FastMouse`），游戏这一路就不会空引用；
+- 被替掉的方法里包含 `get_CurrentPosition`、`GetTrackedPointerPressingState` 等
+  **指针/命中判定**要用的东西，替掉之后游戏算出来的指针是垃圾值；
+- 表现是“光标看着对、点击却偏一段”，而且调注入坐标完全没用——它根本不读。
 
-这些替身使用 12 字节跳板（`adrp x16 / add x16 / br x16`），不破坏原入参寄存器。
+所以现在**不再替身**，让游戏自己的 PC 指针逻辑跑在注入的 `Mouse.current` 上。
 
 ### 2.3 键盘绑定补丁
 
@@ -196,9 +200,21 @@ NSEvent deltaX / deltaY
 
 ### 4.4 鼠标位置
 
-`DmSendEvent` 对每个事件取 `locationInWindow`，换算成窗口内比例后调用
-`DmOnNSEventPos()`；`DmOnNSEventPos` 再按 `Screen` 像素换算成渲染坐标，
-写进 `sPosX/sPosY`。`QueueMouse` 把它写进 StateEvent `+0x18`，UI 悬停/点击位置正确。
+`DmSendEvent` 对每个事件取 `locationInWindow`，用**内容区**（`contentView.bounds`，
+不含 28 点标题栏）归一化后调用 `DmOnNSEventPos()`；后者按 `Screen` 像素换算成渲染坐标，
+写进 `sPosX/sPosY`，再由 `QueueMouse` 写进 StateEvent `+0x18`。
+
+> 不要用窗口 `frame` 归一化：`frame` 高 859、内容区只有 831，按 `frame` 算会让指针
+> 越靠上越偏下（顶部约差 70 像素）。
+
+### 4.5 点击事件与触摸
+
+按键事件（`leftMouseDown/Up` 等）注入虚拟鼠标后**不再交给系统**（`consumed = 1`），
+这样 Catalyst 不会把这次点击再合成成 UITouch，避免“按下走触摸、命中走鼠标指针”
+两套坐标打架。
+
+唯一例外：**指针不在游戏内容区**（标题栏、边框）时事件原样交回 AppKit，
+否则关闭/最小化/最大化/全屏按钮和拖动窗口都会失灵。
 
 ## 5. 滚轮
 
@@ -243,10 +259,9 @@ Cursor: set_visible / get_visible / get_lockState / set_lockState
 ```text
 zzz: 绝区零入口已启用
 zzz: PC UI 初始化
-shim: PC 鼠标模块替身已安装
 ui: IsShowOnUIInner 补丁...
 ui: 键盘绑定 ... b.ne -> b
-ui: 结果 IsShowOnUIInner=1 KeyboardBinding=1 shim=1
+ui: 结果 IsShowOnUIInner=1 KeyboardBinding=1
 hook: GetKeyDown             ok slot=...
 ...
 input: 挂钩完成 15 个
@@ -261,8 +276,7 @@ boot: ok
 
 | 日志 | 含义 |
 |---|---|
-| `shim: 找不到 MouseInputEnhancement` | `Logic.dll` 里类名/程序集变化 |
-| `ui: IsShowOnUIInner 体内特征未命中` | 方法体特征变了，需要更新 A/B 指令对 |
+| `ui: IsShowOnUIInner 体内 tbnz 不足 6 条` / `分支结构不符` | 方法体结构变了，检查 A/B 序号与目标关系 |
 | `ui: 键盘绑定特征码未命中` | UnityFramework 文件特征变了 |
 | `hook: ... 找不到 icall 槽位` | `gIl2CppFw` 镜像为空或方法形状变化 |
 | `isys: AddDevice 第 n 次为空` | InputSystem 还没就绪，帧泵会重试 |
@@ -275,4 +289,8 @@ boot: ok
 - legacy 鼠标轴 `Input.GetAxis("Mouse X/Y")` 目前返回 0，因为 ZZZ 主路径走 InputSystem；
   如果以后发现某条 legacy 路径需要鼠标轴，可以在 `DmOnNSEvent` 里同时写 `gIn.dx/dy`；
 - InputSystem 设备名是 `NapDesktopMouse` / `NapDesktopKeyboard`，是字符串不是函数命名；
-- 指针锁定/显示隐藏/焦点处理只在 `il2cpp_Core.mm`，本目录只提供 `want` 和回调。
+- 指针锁定/显示隐藏/焦点处理只在 `il2cpp_Core.mm`，本目录只提供 `want` 和回调；
+- 点击只走虚拟鼠标（按键事件不放行、系统不合成触摸）。如果虚拟鼠标设备没建出来，
+  UI 会点不动——日志里先确认 `isys: 虚拟鼠标就绪`；
+- 进全屏后游戏画面不放大、右侧/下方出现白边，是 PlayCover 的窗口尺寸与 UIKit 视图
+  不同步（本目录不改窗口/视图尺寸），与本 dylib 无关。
