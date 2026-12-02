@@ -15,12 +15,12 @@
 | 功能 | 实现 |
 |---|---|
 | PC UI + 键位提示 | `MoleMole.Miscs.GetApplicationPlatform` 和 `UnityEngine.Application.get_platform` 改成返回 `WindowsPlayer(2)` |
-| 键盘 | NSEvent 采集 → `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图 |
+| 键盘 | 接管 `-[NSApplication sendEvent:]`（与绝区零一致）→ `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图；按下/抬起成对吞放，避免卡键 |
 | 鼠标视角 | NSEvent delta × `Screen/view` 比例 → `Input.GetAxis("MouseAxis1/2")` |
 | 鼠标位置 | `INTERNAL_get_mousePosition` 返回窗口内容区换算后的渲染坐标 |
 | 滚轮 | NSEvent `scrollingDeltaX/Y` → `MouseAxis3` / `INTERNAL_get_mouseScrollDelta` |
 | 指针锁定 | `Cursor.visible/lockState` → `Il2CppPointerSync` → `CGAssociate(0/1)` |
-| 其它 | Rewired 5 个平台开关关闭、F1–F12/小键盘/修饰键、失焦释放、回焦恢复 |
+| 其它 | Rewired 5 个平台开关关闭、F1–F12/小键盘/修饰键、失焦释放、回焦恢复；点击内容区补 `activate + makeKeyWindow`；键盘状态只在 app 退到后台时兜底清理 |
 
 详细实现见 [src/Yuanshen/README.md](src/Yuanshen/README.md)。
 
