@@ -428,12 +428,14 @@ static inline int UnityApiResolve(UnityApi* api, const Il2CppAnchorImage* img, u
         int bestI = -1, bestJ = -1;
         for (int i = 0; i < n && bestI < 0; i++) {
             const int a = UaRetLike(img, e[i].addr);
-            if (a != 1 && a != 2) continue;
+            if (a < 0 || a > 2) continue;                 // 有的版本 rettype 读 +0
             for (int j = i + 1; j < n && j <= i + 5; j++) {
                 const int b = UaRetLike(img, e[j].addr);
-                if (b != 1 && b != 2) continue;
+                if (b < 0 || b > 2) continue;
                 if (a == b) continue;
-                if (a == 1) { bestI = i; bestJ = j; } else { bestI = j; bestJ = i; }
+                if (a == 2)      { bestJ = i; bestI = j; }   // i 读 +0x10 -> name
+                else if (b == 2) { bestI = i; bestJ = j; }   // j 读 +0x10 -> name
+                else continue;                                // 两个都不是 name, 不猜
                 break;
             }
         }
