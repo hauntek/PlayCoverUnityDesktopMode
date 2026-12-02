@@ -604,9 +604,14 @@ static void DmSendEvent(id self, SEL _cmd, id event) {
         @try {
             if (evWin) {
                 CGPoint p = ((CGPoint(*)(id,SEL))objc_msgSend)(event, sel_registerName("locationInWindow"));
-                CGRect b = ((CGRect(*)(id,SEL))objc_msgSend)(evWin, sel_registerName("frame"));
+                // 用内容区(不含标题栏).
+                // 按 frame 算会让指针越靠上越偏下(顶部约差 70px).
+                id cv = ((id(*)(id,SEL))objc_msgSend)(evWin, sel_registerName("contentView"));
+                CGRect b = cv ? ((CGRect(*)(id,SEL))objc_msgSend)(cv, sel_registerName("bounds"))
+                              : ((CGRect(*)(id,SEL))objc_msgSend)(evWin, sel_registerName("frame"));
                 if (b.size.width > 1 && b.size.height > 1 && p.x >= 0 && p.y >= 0)
-                    DmOnNSEventPos(p.x / b.size.width, p.y / b.size.height);
+                    DmOnNSEventPos((p.x - b.origin.x) / b.size.width,
+                                   (p.y - b.origin.y) / b.size.height);
             }
         } @catch (NSException *e) { (void)e; }
         NSUInteger type = ((NSUInteger(*)(id,SEL))objc_msgSend)(event, sel_registerName("type"));
