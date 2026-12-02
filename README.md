@@ -31,7 +31,6 @@
 | PC UI | 交换 `LayoutPlatformSettingContext.IsShowOnUIInner` 的两条布局分支目标 |
 | 键盘绑定 | UnityFramework 文件特征码命中后把 `b.ne` 改成 `b` |
 | 布局分支定位 | 按 `IsShowOnUIInner` 体内第 4 / 第 6 条 `tbnz` 定位并交换目标，不写死偏移 |
-| PC 鼠标兼容 | **不替身** `Foundation.MouseInputEnhancement`：只要虚拟鼠标设备存在，游戏原生指针逻辑即可正常工作 |
 | 键盘 | NSEvent sendEvent → `kMacKeys` → InputSystem 虚拟键盘位图 + legacy `gIn.key` |
 | 鼠标视角 | NSEvent delta × `Screen/view` → `StateEvent +0x20` → InputSystem `Mouse.current.delta` |
 | 滚轮 | NSEvent `scrollWheel` → InputSystem scroll + `Input.mouseScrollDelta` |
