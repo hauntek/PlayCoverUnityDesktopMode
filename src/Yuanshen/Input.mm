@@ -5,7 +5,7 @@
 //   - Input.GetAxis/GetAxisRaw -> 鼠标视角 (MouseAxis1/2/3, Mouse X/Y/ScrollWheel)
 //   - Input.INTERNAL_get_mousePosition / INTERNAL_get_mouseScrollDelta
 //   - Cursor.* 只更新可见/锁定状态; 锁定/显示/失焦/回焦由 il2cpp_Core 统一处理
-//   - NSApplication sendEvent: 接管(与绝区零一致): 移动/按键/滚轮/修饰键
+//   - NSApplication sendEvent: 接管: 移动/按键/滚轮/修饰键
 //
 // 与 ZZZ 的 Inject.mm/InputSystem 虚拟设备无关; 不调用 DmInputInit.
 #include "runtime.h"
@@ -181,7 +181,6 @@ static const unsigned long kCommandHeld = 1ul << 20;
 static const unsigned long kOptionHeld  = 1ul << 19;
 static const unsigned long kCapsHeld    = 1ul << 16;
 
-// 与绝区零 DmHandleKeyEvent 的 flagsChanged 分支一致:
 // 左右修饰键分开, Option 特判, 不发 Command(GUI 键交给系统), CapsLock 单独发.
 static void ApplyModifierFlags(unsigned long flags) {
     struct { unsigned long side; int code; } mods[] = {
@@ -219,7 +218,7 @@ static BOOL ActiveWindow(void) {
 }
 
 static void ReapplyKeys(void) {
-    // 与绝区零一致: 不做 CGEventSourceKeyState 物理校验, 键保持到 keyUp/失焦.
+    // 不做 CGEventSourceKeyState 物理校验, 键保持到 keyUp/失焦.
     // 定时器只负责: 失焦时清空状态, 以及鼠标 delta 的 50ms 过期.
     // 只有 app 真的退到后台才清键(失焦兜底); 窗口暂时不是 key 不代表不能输入,
     // 否则按住的方向键会被这个 16ms 定时器反复清掉.
@@ -237,7 +236,7 @@ static void ReapplyKeys(void) {
     for (int k = 0; k < 512; k++) if (gHeld[k]) WriteKeyState(k, true);
 }
 
-// macOS 虚拟键码 -> Unity KeyCode (绝区零 kMacKeys[128], 含小键盘/F13-F16)
+// macOS 虚拟键码 -> Unity KeyCode (kMacKeys[128], 含小键盘/F13-F16)
 static const uint16_t kMacKeys[128] = {
     'a','s','d','f','h','g','z','x','c','v',0,'b','q','w','e','r',
     'y','t','1','2','3','4','6','5','=','9','7','-','8','0',']','o',
@@ -277,7 +276,6 @@ static UIWindow *GcKeyWindow(void) {
     return nil;
 }
 
-// 与绝区零一致: Screen.width / view.width, Screen.height / view.height.
 static void ResolveMouseScale(void) {
     if (gScaleReady) return;
     if (gSW <= 0 || gSH <= 0) ResolveScreenSize();
@@ -387,7 +385,7 @@ static void SetLockState(int s) {
 static id (^gGcEventBlock)(id);
 static IMP gGcOrigSendEvent;
 
-// 与绝区零一致: 接管 -[NSApplication sendEvent:], 需要吞掉时不调用原实现.
+// 接管 -[NSApplication sendEvent:], 需要吞掉时不调用原实现.
 static void GcSendEvent(id self, SEL _cmd, id ev) {
     const id keep = gGcEventBlock ? gGcEventBlock(ev) : ev;
     if (!keep) return;                                  // 吞掉
@@ -404,22 +402,9 @@ static void InstallInputSource(void) {
 
     id (^blk)(id) = ^id(id ev) {
         const long t = ((long(*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"type"));
-        const BOOL isKey = (t == 10 || t == 11 || t == 12);
-        // 点击窗口内容时, 系统不一定会把窗口设为 key(表现为标题栏一直灰、键盘无处投递).
-        // 这里在鼠标按下时主动补上这一步, 和"点标题栏就能聚焦"的行为对齐.
-        if (t == 1 || t == 3 || t == 25) {
-            id app = ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"NSApplication"), sel_registerName("sharedApplication"));
-            if (app && !((BOOL(*)(id,SEL))objc_msgSend)(app, sel_registerName("isActive")))
-                ((void(*)(id,SEL,BOOL))objc_msgSend)(app, sel_registerName("activateIgnoringOtherApps:"), YES);
-            id win = ((id(*)(id,SEL))objc_msgSend)(ev, sel_registerName("window"));
-            if (win && !((BOOL(*)(id,SEL))objc_msgSend)(win, sel_registerName("isKeyWindow")))
-                ((void(*)(id,SEL))objc_msgSend)(win, sel_registerName("makeKeyWindow"));
-        }
         if (!ActiveWindow()) {
             gDx = gDy = 0;
-            // 键盘不能跟着一起放行: 否则"按下时是 key、松开时不是 key"就会漏掉 keyUp,
-            // 我们写的位图里那个键会一直亮着(表现为角色一直走), 必须让 keyUp 也能清状态.
-            if (!isKey) return ev;
+            return ev;
         }
         @try {
             switch (t) {
