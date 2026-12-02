@@ -590,6 +590,7 @@ static void SwizzleInstance(Class cls, SEL sel, IMP newImp, IMP *origOut) {
 static IMP gOrigSendEvent = NULL;
 static void DmSendEvent(id self, SEL _cmd, id event) {
     int consumed = 0;
+    BOOL inContent = NO;
     @try {
         // 参考实现的门控: 只有 app 激活且事件属于 keyWindow 才接管
         id app = ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"NSApplication"), sel_registerName("sharedApplication"));
@@ -604,17 +605,27 @@ static void DmSendEvent(id self, SEL _cmd, id event) {
         @try {
             if (evWin) {
                 CGPoint p = ((CGPoint(*)(id,SEL))objc_msgSend)(event, sel_registerName("locationInWindow"));
-                // 用内容区(不含标题栏).
+                // 用内容区(不含标题栏)归一化.
                 // 按 frame 算会让指针越靠上越偏下(顶部约差 70px).
                 id cv = ((id(*)(id,SEL))objc_msgSend)(evWin, sel_registerName("contentView"));
                 CGRect b = cv ? ((CGRect(*)(id,SEL))objc_msgSend)(cv, sel_registerName("bounds"))
                               : ((CGRect(*)(id,SEL))objc_msgSend)(evWin, sel_registerName("frame"));
-                if (b.size.width > 1 && b.size.height > 1 && p.x >= 0 && p.y >= 0)
-                    DmOnNSEventPos((p.x - b.origin.x) / b.size.width,
-                                   (p.y - b.origin.y) / b.size.height);
+                if (b.size.width > 1 && b.size.height > 1) {
+                    inContent = (p.x >= b.origin.x && p.x < b.origin.x + b.size.width &&
+                                 p.y >= b.origin.y && p.y < b.origin.y + b.size.height);
+                    if (inContent && p.x >= 0 && p.y >= 0)
+                        DmOnNSEventPos((p.x - b.origin.x) / b.size.width,
+                                       (p.y - b.origin.y) / b.size.height);
+                }
             }
         } @catch (NSException *e) { (void)e; }
         NSUInteger type = ((NSUInteger(*)(id,SEL))objc_msgSend)(event, sel_registerName("type"));
+        // 标题栏/边框等窗口装饰上的鼠标按键: 不接管.
+        if (!inContent && (type == 1 || type == 2 || type == 3 || type == 4 ||
+                           type == 25 || type == 26)) {
+            if (gOrigSendEvent) ((void(*)(id,SEL,id))gOrigSendEvent)(self, _cmd, event);
+            return;
+        }
         if (type == 5 || type == 6 || type == 7 || type == 8) {          // moved / dragged
             double dx = ((double(*)(id,SEL))objc_msgSend)(event, sel_registerName("deltaX"));
             double dy = ((double(*)(id,SEL))objc_msgSend)(event, sel_registerName("deltaY"));
