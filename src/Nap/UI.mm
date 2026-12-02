@@ -103,9 +103,17 @@ static int64_t DmBranchTarget(uintptr_t at, uint32_t w) {
     return (int64_t)at + ((int64_t)imm << 2);
 }
 
-static uintptr_t DmFindInstr(uintptr_t from, size_t span, uint32_t w0, uint32_t w1) {
-    for (uintptr_t p = from; p + 8 <= from + span; p += 4)
-        if (Il2CppInstr(p) == w0 && Il2CppInstr(p + 4) == w1) return p;
+// 方法体内第 n 条 "tbnz w0,#0"(按出现顺序, n 从 1 起). 返回地址, *outWord 带回指令字.
+// 只在方法体里扫, 不用管全局同形指令.
+static uintptr_t DmNthTbnzW0(uintptr_t body, size_t span, int nth, uint32_t* outWord) {
+    if (outWord) *outWord = 0;
+    int n = 0;
+    for (uintptr_t p = body; p + 4 <= body + span; p += 4) {
+        const uint32_t w = Il2CppInstr(p);
+        if ((w & 0x7F000000u) != 0x37000000u) continue;   // TBNZ(bit31/b40/imm14 任意)
+        if ((w & 31u) != 0) continue;                      // Rt 必须是 w0
+        if (++n == nth) { if (outWord) *outWord = w; return p; }
+    }
     return 0;
 }
 
@@ -116,17 +124,23 @@ static int PatchIsShowOnUIInner(void) {
     if (!body || !Il2CppFindUnityFramework(&fw) || !Il2CppInText(&fw, body, 0x400)) {
         DmLog("ui: IsShowOnUIInner 方法体地址异常 %p", (void*)body); return 0;
     }
-    // 方法体内特征(不依赖偏移):
-    //   A: tbnz w0,#0 ; ldr w0,[x19,#0x24]
-    //   B: tbnz w0,#0 ; add x8,x21,#0x38,lsl#12
-    uintptr_t a = DmFindInstr(body, 0x400, 0x37000d20u, 0xb9402660u);
-    uintptr_t b = DmFindInstr(body, 0x400, 0x37000c80u, 0x9140e2a8u);
+    // 布局选择器的两条分支在体内 tbnz 序列里位置固定: 第 4 条(PC) 与 第 6 条(iOS),
+    // 且第 3 条与第 6 条同目标(同属 iOS 组). 偏移每版都在变(2.8~3.2 是 +0x194/+0x1e0,
+    // 3.3~3.4 是 +0x168/+0x1ac), 但"序号 + 目标关系"从 2.8.0 到 3.4.0 没变过.
+    uint32_t wA = 0, wB = 0, w3 = 0;
+    uintptr_t a  = DmNthTbnzW0(body, 0x400, 4, &wA);
+    uintptr_t b  = DmNthTbnzW0(body, 0x400, 6, &wB);
+    uintptr_t b3 = DmNthTbnzW0(body, 0x400, 3, &w3);
     if (!a || !b) {
-        DmLog("ui: IsShowOnUIInner 体内特征未命中 A=%p B=%p", (void*)a, (void*)b); return 0;
+        DmLog("ui: IsShowOnUIInner 体内 tbnz 不足 6 条 a=%p b=%p", (void*)a, (void*)b); return 0;
     }
-    uint32_t aOld = Il2CppInstr(a), bOld = Il2CppInstr(b);
-    int64_t tA = DmBranchTarget(a, aOld), tB = DmBranchTarget(b, bOld);
-    if (tA < 0 || tB < 0) { DmLog("ui: 分支目标解析失败"); return 0; }
+    int64_t tA = DmBranchTarget(a, wA), tB = DmBranchTarget(b, wB);
+    int64_t t3 = b3 ? DmBranchTarget(b3, w3) : -1;
+    if (tA < 0 || tB < 0 || tA == tB || (t3 >= 0 && t3 != tB)) {
+        DmLog("ui: 分支结构不符 tA=%lld tB=%lld t3=%lld", (long long)tA, (long long)tB, (long long)t3);
+        return 0;
+    }
+    const uint32_t aOld = wA, bOld = wB;
     int64_t dA = (tB - (int64_t)a) >> 2, dB = (tA - (int64_t)b) >> 2;
     uint32_t aNew = 0x35000000u | (((uint32_t)dA & 0x7FFFF) << 5);   // cbnz w0, tB
     uint32_t bNew = 0x37000000u | (((uint32_t)dB & 0x3FFF) << 5);    // tbnz w0,#0, tA
