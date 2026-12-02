@@ -7,11 +7,8 @@
 
 Il2CppImage gIl2CppFw;   // 游戏侧 icall 槽位扫描需要
 
+#ifdef DM_ENABLE_LOG
 void DmLogImpl(const char *fmt, ...) {
-#ifndef DM_ENABLE_LOG
-    (void)fmt;
-    return;
-#else
     char buf[1024];
     va_list ap; va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
@@ -19,8 +16,8 @@ void DmLogImpl(const char *fmt, ...) {
     size_t n = strlen(buf);
     if (n && buf[n-1] == '\n') buf[n-1] = 0;   // 统一由这里补
     Il2CppLog("%s\n", buf);
-#endif
 }
+#endif
 
 static void DmBoot(void);
 
@@ -34,11 +31,11 @@ __attribute__((constructor)) static void DmEntry(void) {
 static void DmBoot(void) {
     Il2CppLogOpen();
     DmLog("=== unity desktop mode skeleton (based on il2cpp_Core) ===");
-    if (!il2cpp_ApiInit()) { DmLog("boot: il2cpp_ApiInit 失败"); return; }
+    if (!il2cpp_ApiInit()) { DmError("boot: il2cpp_ApiInit 失败"); return; }
     DmLog("boot: il2cpp API 就绪");
     Il2CppImage fw;
     if (!Il2CppFindUnityFramework(&fw)) {
-        DmLog("boot: 未找到 UnityFramework");
+        DmError("boot: 未找到 UnityFramework");
         if (!Il2CppFindMainImage(&fw)) {
             Il2CppLog("boot: Image 不可用\n");
         }

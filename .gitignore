@@ -1,0 +1,19 @@
+# Build artifacts
+.build/
+*.dylib
+*.o
+*.obj
+*.a
+
+# macOS
+.DS_Store
+
+# Xcode
+*.xcuserstate
+xcuserdata/
+DerivedData/
+
+# Editor
+.vscode/
+.idea/
+*.swp

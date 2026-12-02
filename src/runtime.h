@@ -1,13 +1,20 @@
 #pragma once
 // 骨架公共头: 共享 il2cpp_Core (锚点/API/解析/icall hook)
 
-// 正式版默认关闭日志; 需要排查时取消下一行注释并重新编译.
+// 正式版默认关闭日志; 需要排查时取消注释并重新编译.
 // #define DM_ENABLE_LOG 1
 
 #include "il2cpp_Core.h"
 
+#ifdef DM_ENABLE_LOG
 void DmLogImpl(const char *fmt, ...) __attribute__((format(printf,1,2)));
 #define DmLog(...) DmLogImpl(__VA_ARGS__)   // 自动补换行
+#else
+#define DmLog(...) ((void)0)                // 参数不求值: 关日志即零开销
+#endif
+
+// 关键失败必须可见(只写 os_log, 不建日志文件)
+#define DmError(...) Il2CppLogError(__VA_ARGS__)
 
 // ---- 输入 ----
 bool DmInputInit(void);          // 安装 icall 挂钩
@@ -33,5 +40,4 @@ void DmZzzInputStart(void);
 void DmInstallSwizzles(void);
 extern "C" void DmReleaseMouse(void);
 void DmInstallFocusObservers(void);
-void DmPointerSync(void);
-extern "C" int DmShouldSkipMove(void);
+

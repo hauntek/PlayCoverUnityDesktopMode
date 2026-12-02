@@ -89,12 +89,9 @@ extern "C" int DmHandleKeyEvent(unsigned short scancode, int type, unsigned long
 extern Il2CppImage gIl2CppFw;
 #import <CoreGraphics/CoreGraphics.h>
 
-extern void DmPointerSync(void);
 #include <string.h>
 #include <math.h>
 
-
-typedef struct { float x, y; } DmV2Shim;
 
 typedef struct { float x, y, z; } Vec3;
 typedef struct { float x, y; } Vec2;
@@ -104,13 +101,12 @@ typedef struct {
     int prevKey[512];
     int btn[3], btnDown[3], btnUp[3];
     float posX, posY, dx, dy, scrollX, scrollY;
-    int visible, lockState;
 } DmIn;
-static DmIn gIn = { .visible = 1 };
+static DmIn gIn;
 
 void DmInputScroll(float x, float y) { gIn.scrollX += x; gIn.scrollY += y; }
 
-extern "C" int DmPointerWants(void) { return (!gIn.visible || gIn.lockState == 1) ? 1 : 0; }
+extern "C" int DmPointerWants(void) { return Il2CppCursorWantsLock(); }
 
 
 // 原函数
@@ -122,17 +118,12 @@ static void (*orig_mousePosition)(Vec3*);
 static void (*orig_mouseScroll)(Vec2*);
 static bool (*orig_mouseBtn)(int32_t), (*orig_mouseBtnDown)(int32_t), (*orig_mouseBtnUp)(int32_t);
 static float (*orig_getAxis)(void*), (*orig_getAxisRaw)(void*);
-static void (*orig_setVisible)(bool);
-static bool (*orig_getVisible)(void);
-static int  (*orig_getLock)(void);
 
-// 通过 hook 时保存的原始函数, 读取引擎/游戏真实的 Cursor 状态
+// 回焦时返回通用 Cursor 层记录的状态. 不从引擎读回: 引擎值可能落后于游戏
+// 通过 set_visible/set_lockState 设置的意图, 读回会把锁定状态覆盖掉.
 extern "C" int DmQueryEngineCursor(void) {
-    if (orig_getVisible) gIn.visible = orig_getVisible() ? 1 : 0;
-    if (orig_getLock) gIn.lockState = orig_getLock();
-    return gIn.visible;
+    return Il2CppCursorVisible();
 }
-static void (*orig_setLock)(int32_t);
 
 static int32_t StrLen(const void *s) { return s ? *(const int32_t*)((uintptr_t)s + 0x10) : 0; }
 static void StrCopy(const void *s, char *out, size_t cap) {
@@ -202,26 +193,15 @@ static float AxisValue(void *name, int raw) {
 }
 static float HookAxis(void *name) { return AxisValue(name, 0); }
 static float HookAxisRaw(void *name) { return AxisValue(name, 1); }
-static void HookSetVisible(bool v) {
-    static int n; if (n++ < 12) DmLog("cursor: set_visible(%d)", v ? 1 : 0);
-    gIn.visible = v ? 1 : 0;
-    DmPointerSync();
-    if (orig_setVisible) orig_setVisible(v);
-}
-static bool HookGetVisible(void) { return gIn.visible != 0; }
-static int  HookGetLock(void) { return gIn.visible ? 0 : 1; }
-static void HookSetLock(int32_t v) {
-    static int n; if (n++ < 12) DmLog("cursor: set_lockState(%d)", v);
-    gIn.lockState = v;
-    DmPointerSync();
-    if (orig_setLock) orig_setLock(v);
-}
+
+// Cursor 的 4 个方法由 il2cpp_Core 的通用 Cursor 状态层接管(双路降级),
+// 这里只负责在状态落定后驱动一次同步, 并避免读到 setter 之间的半更新状态。
 
 // ---------- 安装 ----------
 static int HookOne(const char *asmName, const char *ns, const char *cls,
                    const char *meth, int argc, void *replacement, void **originalOut) {
     void *klass = Il2CppClass(asmName, ns, cls);
-    if (!klass) { DmLog("hook: 类 %s.%s 不存在", ns, cls); return 0; }
+    if (!klass) { DmError("hook: 类 %s.%s 不存在", ns, cls); return 0; }
     Il2CppMethod m = { NULL, NULL };
     if (!Il2CppFindMethod(klass, meth, argc, NULL, &m) || !m.info) {
         DmLog("hook: 方法 %s.%s 未找到", cls, meth); return 0;
@@ -230,7 +210,7 @@ static int HookOne(const char *asmName, const char *ns, const char *cls,
     void **slot = Il2CppFindIcallSlot(&gIl2CppFw, m.info, icall, sizeof icall);
     if (!slot) { DmLog("hook: %-22s 找不到 icall 槽位", meth); return 0; }
     if (originalOut) *originalOut = *slot;
-    if (!Il2CppInstallIcallHook(slot, replacement, NULL)) { DmLog("hook: %-22s 安装失败", meth); return 0; }
+    if (!Il2CppInstallIcallHook(slot, replacement, NULL)) { DmError("hook: %s 安装失败", meth); return 0; }
     DmLog("hook: %-22s ok slot=%p orig=%p (%s)", meth, (void*)slot, *originalOut, icall[0] ? icall : "?");
     return 1;
 }
@@ -248,10 +228,8 @@ bool DmInputInit(void) {
     n += HookOne("UnityEngine.InputLegacyModule.dll", "UnityEngine", "Input", "GetMouseButtonUp", 1, (void*)HookMouseButtonUp, (void**)&orig_mouseBtnUp);
     n += HookOne("UnityEngine.InputLegacyModule.dll", "UnityEngine", "Input", "GetAxis", 1, (void*)HookAxis, (void**)&orig_getAxis);
     n += HookOne("UnityEngine.InputLegacyModule.dll", "UnityEngine", "Input", "GetAxisRaw", 1, (void*)HookAxisRaw, (void**)&orig_getAxisRaw);
-    n += HookOne("UnityEngine.CoreModule.dll", "UnityEngine", "Cursor", "set_visible", 1, (void*)HookSetVisible, (void**)&orig_setVisible);
-    n += HookOne("UnityEngine.CoreModule.dll", "UnityEngine", "Cursor", "get_visible", 0, (void*)HookGetVisible, (void**)&orig_getVisible);
-    n += HookOne("UnityEngine.CoreModule.dll", "UnityEngine", "Cursor", "get_lockState", 0, (void*)HookGetLock, (void**)&orig_getLock);
-    n += HookOne("UnityEngine.CoreModule.dll", "UnityEngine", "Cursor", "set_lockState", 1, (void*)HookSetLock, (void**)&orig_setLock);
+    // 绝区零的 Cursor 在 UnityFramework 里带 icall 槽位, 通用层走槽位优先、跳板兜底。
+    n += Il2CppCursorInstall(1, Il2CppPointerSync) ? 1 : 0;
     DmLog("input: 挂钩完成 %d 个", n);
     return n > 0;
 }
@@ -280,7 +258,7 @@ static uint8_t gKbBits[96];
 static volatile int sKbDirty;
 static Il2CppMethod gAdd3, gFrom, gQueue;
 static float sPosX, sPosY, sDx, sDy, sScrollX, sScrollY;
-static uint16_t sButtons, sLastButtons, sClickCount;
+static uint16_t sButtons, sClickCount;
 static volatile int sDirty;
 static int gResolved, gTries;
 
@@ -301,9 +279,6 @@ static void EnsureKeyboard(void) {
     void *kb = Invoke(&gAdd3, NULL, args);
     if (!kb) return;
     gKbDev = kb;
-    void *klass = gIl2CppApi.object_get_class(kb);
-    const char *tn = klass ? gIl2CppApi.type_get_name(gIl2CppApi.class_get_type(klass)) : "?";
-    DmLog("isys: AddDevice Keyboard -> %p type=%s", kb, tn ? tn : "?");
     DmLog("isys: 虚拟键盘就绪 %p", kb);
 }
 
@@ -387,10 +362,6 @@ static void QueueKeyboard(void) {
         static int n; if (n++ < 3) DmLog("isys: 键盘事件缓冲区过小 size=%u", evSize);
         return;
     }
-    static int logged;
-    uint32_t fmt = *(uint32_t*)((uint8_t*)ev + 0x14);
-    if (logged++ < 2) DmLog("isys: 键盘事件 format=%08x (%c%c%c%c)", fmt,
-        (fmt>>24)&0xff,(fmt>>16)&0xff,(fmt>>8)&0xff,fmt&0xff);
     memcpy((uint8_t*)ev + 0x18, gKbBits, 85);
     void *v[1] = { &ev };
     if (gQueue.info) Invoke(&gQueue, NULL, v);
@@ -430,11 +401,8 @@ static void QueueMouse(void) {
     }
     if (isStruct) { void *v[1] = { &ev }; Invoke(&gQueue, NULL, v); }
     else { void *v[1] = { ev }; Invoke(&gQueue, NULL, v); }
-    sLastButtons = sButtons;
     sClickCount = 0;
     sDx = sDy = sScrollX = sScrollY = 0; sDirty = 0;
-    static unsigned long long n; n++;
-    if (n == 1 || (n % 600) == 0) DmLog("isys: 已投递 %llu", n);
 }
 
 static void Pump(void);
@@ -451,7 +419,6 @@ extern "C" void DmInputEndFrame(void);
 
 static void Pump(void) {
     DmInputEndFrame();
-    static double t0; if (!t0) t0 = CACurrentMediaTime();
     if (!gResolved) { Resolve(); return; }
     if (!gMouseDev) { CreateDevice(); return; }
     EnsureKeyboard();
@@ -567,7 +534,6 @@ extern "C" void DmOnNSEvent(double dx, double dy);
 extern "C" void DmOnNSEventButton(int button, int down, int clickCount);
 extern "C" void DmOnNSEventScroll(double sx, double sy);
 extern "C" void DmOnNSEventPos(double px, double py);
-extern "C" int DmShouldSkipMove(void);
 extern "C" int DmHandleKeyEvent(unsigned short scancode, int type, unsigned long flags, int isRepeat);
 
 static IMP gOrigKeyCommands = NULL;
@@ -582,7 +548,7 @@ static id DmKeyCommands(id self, SEL _cmd) {
 
 static void SwizzleInstance(Class cls, SEL sel, IMP newImp, IMP *origOut) {
     Method m = class_getInstanceMethod(cls, sel);
-    if (!m) { DmLog("swizzle: %s 不存在", sel_getName(sel)); return; }
+    if (!m) { DmError("swizzle: %s 不存在", sel_getName(sel)); return; }
     if (origOut) *origOut = method_getImplementation(m);
     method_setImplementation(m, newImp);
 }
@@ -592,12 +558,12 @@ static void DmSendEvent(id self, SEL _cmd, id event) {
     int consumed = 0;
     BOOL inContent = NO;
     @try {
-        // 参考实现的门控: 只有 app 激活且事件属于 keyWindow 才接管
+        // 参考实现的门控: 只有 app 激活且事件属于 keyWindow 才接管.
+        // 前台判断走 il2cpp_Core, 与指针层保持一致.
         id app = ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"NSApplication"), sel_registerName("sharedApplication"));
-        BOOL active = ((BOOL(*)(id,SEL))objc_msgSend)(app, sel_registerName("isActive"));
         id keyWin = ((id(*)(id,SEL))objc_msgSend)(app, sel_registerName("keyWindow"));
         id evWin = ((id(*)(id,SEL))objc_msgSend)(event, sel_registerName("window"));
-        if (!active || !keyWin || (evWin && evWin != keyWin)) {
+        if (!Il2CppPointerActive() || !keyWin || (evWin && evWin != keyWin)) {
             if (gOrigSendEvent) ((void(*)(id,SEL,id))gOrigSendEvent)(self, _cmd, event);
             return;
         }
@@ -629,7 +595,7 @@ static void DmSendEvent(id self, SEL _cmd, id event) {
         if (type == 5 || type == 6 || type == 7 || type == 8) {          // moved / dragged
             double dx = ((double(*)(id,SEL))objc_msgSend)(event, sel_registerName("deltaX"));
             double dy = ((double(*)(id,SEL))objc_msgSend)(event, sel_registerName("deltaY"));
-            if (dx != 0 || dy != 0) { if (!DmShouldSkipMove()) DmOnNSEvent(dx, dy); }
+            if (dx != 0 || dy != 0) { if (!Il2CppPointerShouldSkipMove()) DmOnNSEvent(dx, dy); }
         } else if (type == 1 || type == 3 || type == 25) {               // down
             int b = (type == 1) ? 0 : (type == 3) ? 1 : 2;
             int cc = (int)((long(*)(id,SEL))objc_msgSend)(event, sel_registerName("clickCount"));
@@ -658,7 +624,7 @@ static void DmSendEvent(id self, SEL _cmd, id event) {
 
 void DmInstallSwizzles(void) {
     Class uv = NSClassFromString(@"UnityView");
-    if (!uv) { DmLog("swizzle: UnityView 不存在"); return; }
+    if (!uv) { DmError("swizzle: UnityView 不存在"); return; }
     SwizzleInstance(uv, @selector(keyCommands), (IMP)DmKeyCommands, &gOrigKeyCommands);
     Class app = NSClassFromString(@"NSApplication");
     if (app) SwizzleInstance(app, sel_registerName("sendEvent:"), (IMP)DmSendEvent, &gOrigSendEvent);
@@ -677,20 +643,9 @@ static void ZzzPointerLost(void) {
     DmReleaseMouse();                 // 清掉注入的按键/位移
 }
 
-static void ZzzPointerGained(void) {
-    DmQueryEngineCursor();            // 用引擎 Cursor 状态刷新 gIn
-}
-
-void DmPointerSync(void) {
-    Il2CppPointerSync();
-}
-
-extern "C" int DmShouldSkipMove(void) {
-    return Il2CppPointerShouldSkipMove();
-}
-
 void DmInstallFocusObservers(void) {
-    Il2CppPointerInstall(DmPointerWants, ZzzPointerLost, ZzzPointerGained);
+    // 回焦无需额外处理: 光标状态由通用 Cursor 层按游戏设置的 setter 值维护.
+    Il2CppPointerInstall(DmPointerWants, ZzzPointerLost, NULL);
 }
 
 // ===================== 输入入口 =====================

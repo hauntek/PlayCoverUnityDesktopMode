@@ -557,17 +557,13 @@ static inline int UnityApiResolve(UnityApi* api, const Il2CppAnchorImage* img, u
 
 
 // ===================== 日志 =====================
+#ifdef DM_ENABLE_LOG
 static FILE* gLogFile;
 static char gLogPath[PATH_MAX];
 
 const char* Il2CppLogPath(void) { return gLogPath; }
 
 void Il2CppLogOpen(void) {
-#ifndef DM_ENABLE_LOG
-    gLogPath[0] = 0;
-    (void)gLogFile;
-    return;
-#else
     if (gLogFile) return;
     const char* home = getenv("HOME");
     const char* candidates[3];
@@ -577,7 +573,7 @@ void Il2CppLogOpen(void) {
     snprintf(p2, sizeof p2, "/tmp/nap_dm.log");
     candidates[0] = p0; candidates[1] = p1; candidates[2] = p2;
     for (int i = 0; i < 3; i++) {
-        // 仅当上次运行留下的日志(30 秒未更新)才清空, 避免同一次启动里多个插件互相清掉
+        // 仅当上次运行留下的日志(5 秒未更新)才清空, 避免同一次启动里多个插件互相清掉
         struct stat st;
         if (stat(candidates[i], &st) == 0) {
             struct timeval now; gettimeofday(&now, NULL);
@@ -591,14 +587,9 @@ void Il2CppLogOpen(void) {
     }
     Il2CppLog("=== nap dm %s ===\n", "boot");
     Il2CppLog("log path: %s\n", gLogPath[0] ? gLogPath : "(none)");
-#endif
 }
 
 void Il2CppLog(const char* fmt, ...) {
-#ifndef DM_ENABLE_LOG
-    (void)fmt;
-    return;
-#else
     struct timeval tv; gettimeofday(&tv, NULL);
     struct tm tm; localtime_r(&tv.tv_sec, &tm);
     char ts[32];
@@ -609,7 +600,16 @@ void Il2CppLog(const char* fmt, ...) {
     va_end(ap);
     if (gLogFile) { fputs(ts, gLogFile); fputs(buf, gLogFile); }
     os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, "[napdm] %{public}s", buf);
-#endif
+}
+#endif // DM_ENABLE_LOG
+
+// Always compiled: startup failures stay diagnosable without a debug build.
+void Il2CppLogError(const char* fmt, ...) {
+    char buf[1024];
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_ERROR, "[napdm] %{public}s", buf);
 }
 
 // ===================== Mach-O =====================
@@ -818,7 +818,7 @@ int Il2CppApiSelfTest(void) {
 }
 
 // 锚点日志适配: 共享模块只回传一行已格式化的文本.
-static void Il2CppAnchorLogLine(const char* msg) { Il2CppLog("%s\n", msg); }
+static void Il2CppAnchorLogLine(const char* msg) { (void)msg; Il2CppLog("%s\n", msg); }
 
 // __TEXT 的 vmaddr: 按函数形状解析时要用它换算 LC_FUNCTION_STARTS 的地址.
 static uint64_t Il2CppTextVMOf(const Il2CppImage* img) {
@@ -872,6 +872,7 @@ int il2cpp_ApiInit(void) {
 
     UnityApi ua;
     const int got = UnityApiResolve(&ua, &ai, (uintptr_t)gIl2CppAnchor);
+    (void)got;
     gIl2CppApi.domain_get                = ua.domain_get;
     gIl2CppApi.domain_assembly_open      = ua.domain_assembly_open;
     gIl2CppApi.assembly_get_image        = ua.assembly_get_image;
@@ -1128,6 +1129,8 @@ static int gIl2CppPointerWantLock;
 static int gIl2CppPointerSkip;
 static int gIl2CppPointerHideCount;
 static int gIl2CppPointerInstalled;
+static int gIl2CppPointerGainPending;
+static double gIl2CppPointerGainAt;
 
 static id Il2CppPointerApp(void) {
     Class cls = NSClassFromString(@"NSApplication");
@@ -1140,7 +1143,7 @@ static id Il2CppPointerWindow(void) {
     if (!win) win = ((id(*)(id, SEL))objc_msgSend)(app, sel_registerName("mainWindow"));
     return win;
 }
-static int Il2CppPointerActive(void) {
+int Il2CppPointerActive(void) {
     id app = Il2CppPointerApp();
     return app && ((BOOL(*)(id, SEL))objc_msgSend)(app, sel_registerName("isActive"));
 }
@@ -1200,6 +1203,8 @@ void Il2CppPointerInstall(Il2CppPointerWantFn want, void (*onLost)(void), void (
     if (gIl2CppPointerInstalled) return;
     gIl2CppPointerInstalled = 1;
 
+    // Application / window notifications can fire together for one focus change.
+    // Losing focus releases immediately; gaining focus is coalesced to one pass.
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     for (NSString *n in @[ @"NSApplicationDidResignActiveNotification",
                            @"NSWindowDidResignKeyNotification" ]) {
@@ -1214,18 +1219,165 @@ void Il2CppPointerInstall(Il2CppPointerWantFn want, void (*onLost)(void), void (
                            @"NSWindowDidBecomeKeyNotification" ]) {
         [nc addObserverForName:n object:nil queue:NSOperationQueue.mainQueue
                     usingBlock:^(__unused NSNotification *note) {
-            if (gIl2CppPointerGained) gIl2CppPointerGained();
-            gIl2CppPointerLocked = -1;             // 强制重新应用
-            Il2CppPointerSync();
-            Il2CppLog("ptr: 回焦 -> 同步锁\n");
+            // One focus change posts both notifications, sometimes in different
+            // run loop turns. Coalesce them inside a short window so a single
+            // pointer warp reaches the engine.
+            const double now = NSProcessInfo.processInfo.systemUptime;
+            if (gIl2CppPointerGainPending || now - gIl2CppPointerGainAt < 0.2) return;
+            gIl2CppPointerGainPending = 1;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                gIl2CppPointerGainPending = 0;
+                gIl2CppPointerGainAt = NSProcessInfo.processInfo.systemUptime;
+                if (gIl2CppPointerGained) gIl2CppPointerGained();
+                gIl2CppPointerLocked = -1;             // 强制重新应用
+                Il2CppPointerSync();
+                Il2CppLog("ptr: 回焦 -> 同步锁\n");
+            });
         }];
     }
-    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-                                                     dispatch_get_main_queue());
-    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 500ull * NSEC_PER_MSEC),
-                              500ull * NSEC_PER_MSEC, 50ull * NSEC_PER_MSEC);
-    dispatch_source_set_event_handler(timer, ^{ Il2CppPointerSync(); });
-    dispatch_resume(timer);
+    // Fully event driven: setters, focus notifications and window key changes are
+    // the only inputs, so no polling timer is needed.
     Il2CppLog("ptr: 通用指针锁定已安装\n");
 }
 
+// ===================== 通用 Cursor 状态 (UnityEngine.Cursor) =====================
+// runtime.mm exposes the engine image (UnityFramework when present, otherwise
+// the main executable for games whose engine is linked statically).
+extern Il2CppImage gIl2CppFw;
+
+// Install a replacement for one managed method, preferring the il2cpp internal
+// call slot (UnityFramework layout) and falling back to a code-page trampoline
+// when the engine is linked statically and has no slot (Image layout).
+
+static const Il2CppImage* CursorImage(void) {
+    return gIl2CppFw.textLo ? &gIl2CppFw : NULL;
+}
+
+extern "C" int DobbyHook(void* address, void* replacement, void** origin);
+
+// Returns 1 when the method is hooked. *originalOut receives a callable pointer
+// to the unhooked implementation (icall slot value, or a copied prologue).
+static int HookCursorMethod(const Il2CppImage* img, const char* name, int argc,
+                            void* replacement, void** originalOut) {
+    void* klass = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Cursor");
+    if (!klass) {
+        Il2CppLogError("cursor: UnityEngine.Cursor 不存在");
+        return 0;
+    }
+    Il2CppMethod m = { NULL, NULL };
+    if (!Il2CppFindMethod(klass, name, argc, NULL, &m) || !m.info) {
+        Il2CppLogError("cursor: 方法 %s 未找到", name);
+        return 0;
+    }
+    char icall[160] = "";
+    void** slot = Il2CppFindIcallSlot(img, m.info, icall, sizeof icall);
+    if (slot) {
+        // A slot means the UnityFramework layout: the body behind the stub is not
+        // the function entry, so falling back to Dobby here would hook the wrong
+        // address. Report the failure instead of installing something incorrect.
+        void* orig = *slot;
+        if (!Il2CppInstallIcallHook(slot, replacement, NULL)) {
+            Il2CppLogError("cursor: hook %s 槽位存在但安装失败 slot=%p", name, (void*)slot);
+            return 0;
+        }
+        if (originalOut) *originalOut = orig;
+        Il2CppLog("cursor: hook %-14s icall slot=%p orig=%p (%s)\n", name, (void*)slot, orig,
+                  icall[0] ? icall : "?");
+        return 1;
+    }
+    // No slot at all (statically linked engine): let Dobby build the trampoline so
+    // the replacement can still call the unhooked implementation.
+    uintptr_t real = Il2CppFollowBranches((uintptr_t)(*(void* const*)m.info));
+    void* origin = NULL;
+    if (!real || !Il2CppInText(img, real, 16) || DobbyHook((void*)real, replacement, &origin) != 0 ||
+        !origin) {
+        Il2CppLogError("cursor: hook %s 失败(无槽位且 Dobby 失败)", name);
+        return 0;
+    }
+    if (originalOut) *originalOut = origin;
+    Il2CppLog("cursor: hook %-14s dobby code=%p orig=%p\n", name, (void*)real, origin);
+    return 1;
+}
+
+static int gCursorVisible = 1;
+static int gCursorLock;
+static int gCursorDeferSync;
+static int gCursorSyncPending;
+static int gCursorSyncScheduled;
+static int gCursorLoggedVisible = -1;
+static int gCursorLoggedLock = -1;
+static void (*gCursorSyncHook)(void);
+
+// The original implementations, resolved by Il2CppCursorInstall below.
+static void (*gCursorCallSetVisible)(bool);
+static void (*gCursorCallSetLock)(int);
+
+static void CursorApplySync(void) {
+    Il2CppPointerSync();
+    if (gCursorSyncHook) gCursorSyncHook();
+}
+
+static void CursorRequestSync(void) {
+    if (!gCursorDeferSync) {
+        CursorApplySync();
+        return;
+    }
+    // The game sets visibility and lock state with two separate calls; syncing
+    // between them would act on a half-updated state, so apply once next turn.
+    if (gCursorSyncScheduled) return;
+    gCursorSyncScheduled = 1;
+    gCursorSyncPending = 1;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gCursorSyncScheduled = 0;
+        if (!gCursorSyncPending) return;
+        gCursorSyncPending = 0;
+        CursorApplySync();
+    });
+}
+
+static void CursorHookSetVisible(bool value) {
+    gCursorVisible = value ? 1 : 0;
+    if (gCursorLoggedVisible != gCursorVisible) {
+        gCursorLoggedVisible = gCursorVisible;
+        Il2CppLog("cursor: set_visible(%d) lockState=%d\n", gCursorVisible, gCursorLock);
+    }
+    CursorRequestSync();
+    if (gCursorCallSetVisible) gCursorCallSetVisible(value);
+}
+static bool CursorHookGetVisible(void) { return gCursorVisible != 0; }
+static int CursorHookGetLock(void) { return gCursorLock; }
+static void CursorHookSetLock(int value) {
+    gCursorLock = value;
+    if (gCursorLoggedLock != gCursorLock) {
+        gCursorLoggedLock = gCursorLock;
+        Il2CppLog("cursor: set_lockState(%d) visible=%d\n", gCursorLock, gCursorVisible);
+    }
+    CursorRequestSync();
+    if (gCursorCallSetLock) gCursorCallSetLock(value);
+}
+
+int Il2CppCursorVisible(void) { return gCursorVisible; }
+int Il2CppCursorLockState(void) { return gCursorLock; }
+int Il2CppCursorWantsLock(void) { return (!gCursorVisible || gCursorLock == 1) ? 1 : 0; }
+
+int Il2CppCursorInstall(int deferSync, void (*onSync)(void)) {
+    static int installed;
+    if (installed) return 1;
+    const Il2CppImage* img = CursorImage();
+    if (!img) {
+        Il2CppLogError("cursor: 没有可用的镜像, 跳过");
+        return 0;
+    }
+    gCursorDeferSync = deferSync ? 1 : 0;
+    gCursorSyncHook = onSync;
+    int hooked = 0;
+    if (HookCursorMethod(img, "set_visible", 1, (void*)CursorHookSetVisible,
+                         (void**)&gCursorCallSetVisible)) hooked++;
+    if (HookCursorMethod(img, "get_visible", 0, (void*)CursorHookGetVisible, NULL)) hooked++;
+    if (HookCursorMethod(img, "get_lockState", 0, (void*)CursorHookGetLock, NULL)) hooked++;
+    if (HookCursorMethod(img, "set_lockState", 1, (void*)CursorHookSetLock,
+                         (void**)&gCursorCallSetLock)) hooked++;
+    if (hooked != 4) Il2CppLogError("cursor: Cursor 状态层只安装 %d/4", hooked);
+    installed = hooked == 4;
+    return installed;
+}

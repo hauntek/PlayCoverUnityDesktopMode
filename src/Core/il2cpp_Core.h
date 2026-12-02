@@ -15,9 +15,21 @@ extern "C" {
 #endif
 
 // ---------- 日志 ----------
+// Silenced at compile time when DM_ENABLE_LOG is undefined. Using a macro (rather
+// than an empty function) keeps the arguments unevaluated, so expensive probes
+// like the pointer position are not computed in release builds.
+#ifdef DM_ENABLE_LOG
 void Il2CppLogOpen(void);
 void Il2CppLog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 const char* Il2CppLogPath(void);
+#else
+#define Il2CppLog(...) ((void)0)
+#define Il2CppLogOpen() ((void)0)
+#define Il2CppLogPath() ((const char*)0)
+#endif
+
+// Errors that must stay visible even in release builds (os_log only, no file).
+void Il2CppLogError(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 
 // ---------- Mach-O / 内存 ----------
 typedef struct {
@@ -120,6 +132,17 @@ void Il2CppPointerRelease(void);       // 立即释放锁定并显示光标
 int  Il2CppPointerIsLocked(void);
 int  Il2CppPointerShouldSkipMove(void); // 消费焦点/锁定后的首帧位移
 void Il2CppPointerCenterCursor(void);
+int  Il2CppPointerActive(void);         // NSApp.isActive: 是否在前台
+
+// ---------- 通用 Cursor 状态 (UnityEngine.Cursor) ----------
+// 接管 set/get_visible 与 get/set_lockState, 记录游戏想要的状态并驱动上面的指针层.
+// 每种方法先试 icall 槽位(UnityFramework 形态), 不适用时退回代码页跳板(静态链接形态).
+// deferSync=1 时把同一次状态切换里的多次 setter 合并成一次同步, 避免读到半更新状态.
+// onSync 在每次同步后调用, 可为 NULL.
+int  Il2CppCursorInstall(int deferSync, void (*onSync)(void));
+int  Il2CppCursorVisible(void);
+int  Il2CppCursorLockState(void);
+int  Il2CppCursorWantsLock(void);      // !visible || lockState == Locked
 
 #ifdef __cplusplus
 }

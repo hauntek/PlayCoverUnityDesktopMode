@@ -21,7 +21,7 @@ static int gGcEnginePatched;         // Application.get_platform 已改写
 static bool DmGcInit(void) {
     if (gGcReady) return true;
     if (!Il2CppFindMainImage(&gGcMain) || !gGcMain.textLo) {
-        DmLog("gc: Image/__TEXT 不可用");
+        DmError("gc: Image/__TEXT 不可用");
         return false;
     }
     gGcReady = 1;
@@ -45,7 +45,7 @@ static int GcPatchReturnPlatform(const char *tag, Il2CppMethod m) {
     }
     const uint32_t patch[2] = { movW0, 0xD65F03C0u };      // mov w0,#N ; ret
     if (!Il2CppPagePatch((void *)body, patch, 2)) {
-        DmLog("gc: %s=%p 写入失败", tag, m.code);
+        DmError("gc: %s 写入失败", tag);
         return 0;
     }
     DmLog("gc: %s=%p orig=%08x %08x -> mov w0,#%d; ret", tag, m.code, w0, w1, GC_PLATFORM_VALUE);
@@ -78,7 +78,7 @@ static int DmGcApplyDesktopLayout(void) {
 
 static void DmGcRetry(int attempt) {
     if (DmGcApplyDesktopLayout()) return;
-    if (attempt >= 30) { DmLog("gc: 补丁重试 %d 次后放弃", attempt); return; }
+    if (attempt >= 30) { DmError("gc: 补丁重试 %d 次后放弃", attempt); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2ull * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         DmGcRetry(attempt + 1);
     });

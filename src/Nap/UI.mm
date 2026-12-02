@@ -77,15 +77,14 @@ static int PatchIsShowOnUIInner(void) {
         DmLog("ui: 分支结构不符 tA=%lld tB=%lld t3=%lld", (long long)tA, (long long)tB, (long long)t3);
         return 0;
     }
-    const uint32_t aOld = wA, bOld = wB;
     int64_t dA = (tB - (int64_t)a) >> 2, dB = (tA - (int64_t)b) >> 2;
     uint32_t aNew = 0x35000000u | (((uint32_t)dA & 0x7FFFF) << 5);   // cbnz w0, tB
     uint32_t bNew = 0x37000000u | (((uint32_t)dB & 0x3FFF) << 5);    // tbnz w0,#0, tA
     if (!Il2CppWriteInstr((void*)a, aNew) || !Il2CppWriteInstr((void*)b, bNew)) {
-        DmLog("ui: IsShowOnUIInner 写入失败"); return 0;
+        DmError("ui: IsShowOnUIInner 写入失败"); return 0;
     }
-    DmLog("ui: IsShowOnUIInner 补丁(体内+%#lx/%#lx) %08x->%08x, %08x->%08x",
-          (unsigned long)(a - body), (unsigned long)(b - body), aOld, aNew, bOld, bNew);
+    DmLog("ui: IsShowOnUIInner 补丁(体内+%#lx/%#lx) -> %08x, %08x",
+          (unsigned long)(a - body), (unsigned long)(b - body), aNew, bNew);
     return 1;
 }
 
@@ -111,7 +110,7 @@ static int PatchKeyboardBinding(void) {
     uint32_t orig = Il2CppInstr(at);
     if (orig == 0x1400000Cu) return 1;                      // 已打过
     if (orig != 0x54000181u) { DmLog("ui: 键盘绑定指令不匹配 %08x", orig); return 0; }
-    if (!Il2CppWriteInstr((void*)at, 0x1400000Cu)) { DmLog("ui: 写 %p 失败", (void*)at); return 0; }
+    if (!Il2CppWriteInstr((void*)at, 0x1400000Cu)) { DmError("ui: 写 %p 失败", (void*)at); return 0; }
     DmLog("ui: 键盘绑定 %p: %08x -> 1400000c (b.ne -> b)", (void*)at, orig);
     return 1;
 }
@@ -127,7 +126,7 @@ static int DmZzzApplyDesktopLayout(void) {
 // ===== PC UI 入口 =====
 static void DmZzzRetry(int attempt) {
     if (DmZzzApplyDesktopLayout()) return;
-    if (attempt >= 30) { DmLog("ui: 补丁重试 %d 次后放弃", attempt); return; }
+    if (attempt >= 30) { DmError("ui: 补丁重试 %d 次后放弃", attempt); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2ull*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         DmZzzRetry(attempt + 1);
     });

@@ -27,7 +27,6 @@ static uint8_t gHeld[512];
 
 static float gDx, gDy, gPosX, gPosY, gScrollX, gScrollY;
 static double gDeadline;
-static int gVisible = 1, gLockState = 0;
 static int gSW, gSH;
 static float gScaleX = 1.f, gScaleY = 1.f;
 static int gScaleReady;
@@ -83,7 +82,7 @@ static int Hook(void *klass, const char *name, int argc, void *repl) {
     }
     const uintptr_t real = RealCode(m);
     if (!real || !HookAt(real, repl)) {
-        DmLog("gcin: hook %s 失败 (%p)", name, m.code);
+        DmError("gcin: hook %s 失败", name);
         return 0;
     }
     DmLog("gcin: hook %s @+0x%lx", name,
@@ -154,7 +153,7 @@ static void ReleaseAllKeys(void) {
 }
 
 static int GcPointerWants(void) {
-    return (gVisible == 0 || gLockState == 1) ? 1 : 0;
+    return Il2CppCursorWantsLock();
 }
 static void GcPointerLost(void) {
     ReleaseAllKeys();
@@ -164,13 +163,15 @@ static void GcPointerLost(void) {
 static void GcPointerGained(void) {
     gDx = gDy = 0;
     memset(gSwallowedBtn, 0, sizeof gSwallowedBtn);
+    // Do not refresh from the engine here: its value can lag behind what the game
+    // set through Cursor.set_visible/set_lockState and would undo the lock.
     if (GcPointerWants() && gSW > 0 && gSH > 0) {
         gPosX = (float)(gSW / 2);
         gPosY = (float)(gSH / 2);
     }
 }
-static void GcSyncPointer(void) {
-    Il2CppPointerSync();
+// 通用 Cursor 层每次同步后调用: 锁定时把 legacy 鼠标位置停在屏幕中心
+static void GcAfterCursorSync(void) {
     if (Il2CppPointerIsLocked() && gSW > 0 && gSH > 0) {
         gPosX = (float)(gSW / 2);
         gPosY = (float)(gSH / 2);
@@ -202,19 +203,16 @@ static void ApplyModifierFlags(unsigned long flags) {
 }
 
 static BOOL AppActive(void) {
-    Class appc = NSClassFromString(@"NSApplication");
-    id app = appc ? ((id(*)(id,SEL))objc_msgSend)(appc, sel_registerName("sharedApplication")) : nil;
-    return app ? ((BOOL(*)(id,SEL))objc_msgSend)(app, sel_registerName("isActive")) : NO;
+    return Il2CppPointerActive() ? YES : NO;   // 前台判断统一由 il2cpp_Core 提供
 }
 
 static BOOL ActiveWindow(void) {
+    if (!AppActive()) return NO;
     Class appc = NSClassFromString(@"NSApplication");
     id app = appc ? ((id(*)(id, SEL))objc_msgSend)(appc, sel_registerName("sharedApplication")) : nil;
-    if (!app) return NO;
-    if (!((BOOL(*)(id, SEL))objc_msgSend)(app, sel_registerName("isActive"))) return NO;
-    id win = ((id(*)(id, SEL))objc_msgSend)(app, sel_registerName("keyWindow"));
-    if (!win) return NO;
-    return ((BOOL(*)(id, SEL))objc_msgSend)(win, sel_registerName("isKeyWindow"));
+    // A window obtained from -keyWindow is by definition the key window, so there is
+    // no point asking it -(isKeyWindow).
+    return app && ((id(*)(id, SEL))objc_msgSend)(app, sel_registerName("keyWindow")) != nil;
 }
 
 static void ReapplyKeys(void) {
@@ -331,18 +329,17 @@ static void UpdatePosFromCursor(void) {
     const CGFloat relX = cursorX - content.origin.x;
     const CGFloat relYFromBottom = cursorYFromBottom - content.origin.y;
 
-    if (relX < 0 || relYFromBottom < 0 ||
-        relX > content.size.width || relYFromBottom > content.size.height) {
-        gPosX = (float)(gSW / 2);
-        gPosY = (float)(gSH / 2);
-    } else {
-        float px = (float)(relX * (CGFloat)gSW / content.size.width);
-        float py = (float)(relYFromBottom * (CGFloat)gSH / content.size.height);
-        if (px < 0) px = 0; if (px > (float)(gSW - 1)) px = (float)(gSW - 1);
-        if (py < 0) py = 0; if (py > (float)(gSH - 1)) py = (float)(gSH - 1);
-        gPosX = px;
-        gPosY = py;
-    }
+    // Clamp to the content area instead of snapping to the centre: while the
+    // pointer is locked Core already warps it into the window, so an out-of-range
+    // sample means the game is in pointer-visible (UI) mode and the cursor simply
+    // left the window. Centring there made the game think the pointer sat in the
+    // middle of the screen, lighting up whatever widget lives there.
+    float px = (float)(relX * (CGFloat)gSW / content.size.width);
+    float py = (float)(relYFromBottom * (CGFloat)gSH / content.size.height);
+    if (px < 0) px = 0; if (px > (float)(gSW - 1)) px = (float)(gSW - 1);
+    if (py < 0) py = 0; if (py > (float)(gSH - 1)) py = (float)(gSH - 1);
+    gPosX = px;
+    gPosY = py;
 }
 
 static float AxisValue(void *nameObj, void *method) {
@@ -373,15 +370,6 @@ static void MouseScrollRef(GcVec2 *out) {
     gScrollX = gScrollY = 0;
 }
 
-static void SetVisible(bool v) { gVisible = v ? 1 : 0; GcSyncPointer(); }
-static bool GetVisible(void *m) { (void)m; return gVisible != 0; }
-static int GetLockState(void *m) { (void)m; return gLockState; }
-static void SetLockState(int s) {
-    if (s < 0 || s > 2) return;
-    gLockState = s;
-    GcSyncPointer();
-}
-
 static id (^gGcEventBlock)(id);
 static IMP gGcOrigSendEvent;
 
@@ -403,6 +391,16 @@ static void InstallInputSource(void) {
     id (^blk)(id) = ^id(id ev) {
         const long t = ((long(*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"type"));
         if (!ActiveWindow()) {
+            gDx = gDy = 0;
+            return ev;
+        }
+        // Events delivered for another window (panels, floating views) belong to
+        // AppKit: handling them here would feed the game input that is not the game's.
+        Class appc = NSClassFromString(@"NSApplication");
+        id app = appc ? ((id(*)(id, SEL))objc_msgSend)(appc, sel_registerName("sharedApplication")) : nil;
+        id keyWin = app ? ((id(*)(id, SEL))objc_msgSend)(app, sel_registerName("keyWindow")) : nil;
+        id evWin = ((id(*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"window"));
+        if (evWin && keyWin && evWin != keyWin) {
             gDx = gDy = 0;
             return ev;
         }
@@ -533,8 +531,8 @@ static void ResolveScreenSize(void) {
 static int Install(void) {
     if (!gInImg.textLo) return 0;
     void *input = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Input");
-    if (!input) { DmLog("gcin: Input 类未就绪"); return 0; }
-    if (!ResolveState()) { DmLog("gcin: UnityInputState 未就绪"); return 0; }
+    if (!input) { DmError("gcin: Input 类未就绪"); return 0; }
+    if (!ResolveState()) { DmError("gcin: UnityInputState 未就绪"); return 0; }
 
     int rewired = 0;
     void *cv = Il2CppClass("Rewired_Core.dll", "Rewired.Data", "ConfigVars");
@@ -546,7 +544,7 @@ static int Install(void) {
         };
         for (int i = 0; i < 5; i++) rewired += PatchFalse(cv, names[i]);
     }
-    if (rewired < 2) { DmLog("gcin: Rewired ConfigVars 未就绪 (%d)", rewired); return 0; }
+    if (rewired < 2) { DmError("gcin: Rewired ConfigVars 未就绪 (%d)", rewired); return 0; }
 
     int hooks = 0;
     hooks += Hook(input, "GetAxis", 1, (void *)(uintptr_t)AxisValue);
@@ -555,12 +553,10 @@ static int Install(void) {
     hooks += Hook(input, "INTERNAL_get_mouseScrollDelta", 1, (void *)(uintptr_t)MouseScrollRef);
     hooks += Hook(input, "get_mousePresent", 0, (void *)(uintptr_t)MousePresent);
 
-    void *cursor = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Cursor");
-    if (cursor) {
-        hooks += Hook(cursor, "set_visible", 1, (void *)(uintptr_t)SetVisible);
-        hooks += Hook(cursor, "get_visible", 0, (void *)(uintptr_t)GetVisible);
-        hooks += Hook(cursor, "get_lockState", 0, (void *)(uintptr_t)GetLockState);
-        hooks += Hook(cursor, "set_lockState", 1, (void *)(uintptr_t)SetLockState);
+    // 原神引擎静态链接进主程序, Cursor 方法没有 icall 槽位, 通用层会自动退回代码页跳板。
+    if (!Il2CppCursorInstall(0, GcAfterCursorSync)) {
+        DmError("gcin: Cursor 状态层安装失败");
+        return 0;
     }
     if (hooks < 5) { DmLog("gcin: Input hooks 只装成 %d 个", hooks); return 0; }
 
@@ -574,7 +570,7 @@ static int Install(void) {
 
 static void DmGcInputRetry(int attempt) {
     if (Install()) return;
-    if (attempt >= 60) { DmLog("gcin: 重试 %d 次后放弃", attempt); return; }
+    if (attempt >= 60) { DmError("gcin: 重试 %d 次后放弃", attempt); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1ull * NSEC_PER_SEC),
                    dispatch_get_main_queue(), ^{ DmGcInputRetry(attempt + 1); });
 }
@@ -584,7 +580,7 @@ void DmGcInputStart(void) {
     if (started) return;
     started = 1;
     if (!Il2CppFindMainImage(&gInImg) || !gInImg.textLo) {
-        DmLog("gcin: Image 不可用");
+        DmError("gcin: Image 不可用");
         return;
     }
     DmLog("gcin: 原神输入初始化");

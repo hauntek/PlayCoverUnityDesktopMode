@@ -18,10 +18,10 @@
 | 高清模式 | `UnityEngine.Application.get_platform` 改成返回 `WindowsPlayer(2)` |
 | 键盘 | NSEvent sendEvent → `kMacKeys` → `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图；按下/抬起成对吞放，避免卡键 |
 | 鼠标视角 | NSEvent delta × `Screen/view` 比例 → `Input.GetAxis("MouseAxis1/2")` |
-| 鼠标位置 | `INTERNAL_get_mousePosition` 返回窗口内容区换算后的渲染坐标 |
+| 鼠标位置 | `INTERNAL_get_mousePosition` 返回窗口内容区换算后的渲染坐标；指针移出窗口时钳制到边缘（不跳到中心） |
 | 滚轮 | NSEvent `scrollingDeltaX/Y` → `MouseAxis3` / `INTERNAL_get_mouseScrollDelta` |
 | 指针锁定 | `Cursor.visible/lockState` → `Il2CppPointerSync` → `CGAssociate(0/1)` |
-| 其它 | Rewired 5 个平台开关关闭、F1–F12/小键盘/修饰键、失焦释放、回焦恢复；点击内容区补 `activate + makeKeyWindow`；键盘状态只在 app 退到后台时兜底清理 |
+| 其它 | Rewired 5 个平台开关关闭、F1–F12/小键盘/修饰键、失焦释放、回焦恢复；只接管游戏窗口的事件（其他窗口放行给 AppKit）；点击内容区补 `activate + makeKeyWindow`；键盘状态只在 app 退到后台时兜底清理 |
 
 详细实现见 [src/Yuanshen/README.md](src/Yuanshen/README.md)。
 
@@ -36,7 +36,7 @@
 | 鼠标视角 | NSEvent delta × `Screen/view` → `StateEvent +0x20` → InputSystem `Mouse.current.delta` |
 | 滚轮 | NSEvent `scrollWheel` → InputSystem scroll + `Input.mouseScrollDelta` |
 | 指针锁定 | `Cursor.visible/lockState` → `Il2CppPointerSync` → `CGAssociate(0/1)` |
-| 其它 | 15 个 legacy Input/Cursor hook、CADisplayLink 帧泵、失焦释放、回焦恢复；按键事件吞掉不生成触摸（标题栏等窗口装饰除外） |
+| 其它 | 11 个 legacy Input hook（Cursor 的 4 个由核心 `Il2CppCursor*` 接管）、CADisplayLink 帧泵、失焦释放、回焦恢复；按键事件吞掉不生成触摸（标题栏等窗口装饰除外） |
 
 详细实现见 [src/Nap/README.md](src/Nap/README.md)。
 
@@ -51,17 +51,21 @@ UnityDesktopModeSkeleton/
     ├── runtime.mm             # 共享入口：日志、il2cpp 初始化、bundle 分派
     ├── Core/
     │   ├── il2cpp_Core.h
-    │   └── il2cpp_Core.mm     # il2cpp 基础设施 + 通用指针锁定
+    │   └── il2cpp_Core.mm     # il2cpp 基础设施 + 通用指针锁定 + 通用 Cursor 状态
     ├── Yuanshen/
     │   ├── runtime.mm         # 原神入口
     │   ├── UI.mm              # 原神 PC UI
     │   ├── Input.mm           # 原神键鼠/滚轮/指针策略
     │   └── README.md
-    └── Nap/
-        ├── runtime.mm         # 绝区零入口
-        ├── UI.mm              # 绝区零 PC UI
-        ├── Input.mm           # 绝区零输入
-        └── README.md
+    ├── Nap/
+    │   ├── runtime.mm         # 绝区零入口
+    │   ├── UI.mm              # 绝区零 PC UI
+    │   ├── Input.mm           # 绝区零输入
+    │   └── README.md
+    └── vendor/
+        ├── build_dobby.sh     # 把 Dobby 编成 .build/libdobby.a
+        ├── THIRD-PARTY-NOTICES.md
+        └── dobby/             # Dobby 源码(裁剪到 arm64/Mach-O/Catalyst)
 ```
 
 ## 编译
@@ -72,11 +76,15 @@ UnityDesktopModeSkeleton/
 ./build.sh
 ```
 
-脚本会编译并自动 ad-hoc 签名，产物是：
+脚本首次运行会先用 [src/vendor/build_dobby.sh](src/vendor/build_dobby.sh) 把 Dobby 编成
+`.build/libdobby.a`，之后复用；然后编译并自动 ad-hoc 签名，产物是：
 
 ```text
 UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib
 ```
+
+Dobby 只在“方法没有 icall 槽位”时使用（原神这类静态链接引擎）。绝区零有槽位，
+仍然走 icall 槽位替换，不触碰代码页。
 
 ## 游戏内使用（PlayCover 4.0.0+）
 
@@ -104,7 +112,25 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 - **icall 槽位 hook**：替换 `__DATA` 里的内部调用缓存指针，不改代码页；
 - **代码页补丁**：整页 remap 写入，支持 12 字节跳板/入口改写；
 - **通用指针模块**：`Il2CppPointer*` 统一处理光标显示/隐藏、`CGAssociate` 锁定/释放、
-  窗口居中、失焦释放、回焦恢复、500ms 周期同步；游戏侧只提供“是否想锁”的回调。
+  窗口居中、失焦释放、回焦恢复；游戏侧只提供“是否想锁”的回调。同步完全是事件驱动的
+  （`Cursor` setter、失焦、回焦），没有轮询定时器；应用与窗口通知常成对触发，回焦在
+  200ms 窗口内去重，保证一次焦点变化只产生一次指针回中；
+- **通用 Cursor 状态**：`Il2CppCursor*` 接管 `UnityEngine.Cursor` 的
+  `set/get_visible` 与 `get/set_lockState`，记录游戏想要的状态并驱动指针层。
+  每个方法先试 icall 槽位（UnityFramework 形态），没有槽位时用 Dobby 生成 trampoline
+  （静态链接形态）；同一次状态切换里的多个 setter 可合并成一次同步。
+
+## 第三方组件
+
+- [Dobby](https://github.com/jmpews/Dobby)（Apache-2.0）：`src/vendor/dobby/`，裁剪到
+  arm64 / Mach-O / Mac Catalyst 所需文件，用于没有 icall 槽位时的 inline hook。
+- [TINYSTL](https://github.com/mendsley/tinystl)（MIT，随 Dobby 带入）。
+
+完整声明见 [src/vendor/THIRD-PARTY-NOTICES.md](src/vendor/THIRD-PARTY-NOTICES.md)。
+
+## 许可
+
+本项目以 GPL-3.0 发布（见 [LICENSE](LICENSE)）。第三方组件保留各自许可，见上方“第三方组件”。
 
 ## 说明
 
@@ -113,13 +139,20 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 
 ## 日志
 
-正式版默认**不输出日志**：
+正式版默认**不输出调试日志**：
 
 - 不创建 `Downloads/nap_dm.log`；
-- 不写 `os_log`；
-- 对性能没有日志开销。
+- 不写调试用的 `os_log`；
+- 对性能没有开销 —— `DmLog` / `Il2CppLog` 在关闭时是编译期宏，参数不会被求值。
 
-需要排查时，打开 [src/runtime.h](src/runtime.h)，取消这一行的注释：
+**关键失败仍会打印**：安装失败、定位失败的 hook、Cursor 状态层未装齐等通过
+`DmError` / `Il2CppLogError` 输出到 `os_log`，不写文件：
+
+```sh
+log stream --predicate 'eventMessage CONTAINS "napdm"'
+```
+
+需要完整排查时，打开 [src/runtime.h](src/runtime.h)，取消这一行的注释：
 
 ```c
 // #define DM_ENABLE_LOG 1
@@ -132,4 +165,4 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 ```
 
 然后重新执行 `./build.sh`。开启后日志会写到 app 沙盒的
-`Downloads/nap_dm.log`。
+`Downloads/nap_dm.log`，同时输出到 `os_log`。

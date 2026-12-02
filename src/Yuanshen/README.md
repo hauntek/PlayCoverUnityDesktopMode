@@ -24,7 +24,7 @@ src/runtime.mm  (共享 DmBoot)
 ```
 
 `DmGcUiStart()` 在 il2cpp 就绪后立刻执行；`DmGcInputStart()` 按 1 秒间隔重试，最多 60 次，
-等 `Input` / `Rewired` / `Cursor` 这些类就绪后再挂钩。
+等 `Input` / `Rewired` / `Cursor` 这些类就绪后再挂钩（`Cursor` 交给核心的 `Il2CppCursorInstall()`）。
 
 ## 2. PC UI 是怎么出来的
 
@@ -91,6 +91,16 @@ InputSystem 键盘，只要把按键写进引擎的按键位图即可。
 - `keyDown` / `keyUp`
 - `flagsChanged`
 - 鼠标移动/拖拽、鼠标键、滚轮
+
+接管前有两层门控，任一不满足就把事件原样交回 AppKit：
+
+| 门控 | 判定 |
+|---|---|
+| 前台 | `Il2CppPointerActive()`（`NSApp.isActive`），与指针层共用同一处判断 |
+| 窗口归属 | 事件带 `window` 且不是 `keyWindow` 时放行 —— 输入法候选窗、浮层等窗口的事件不属于游戏 |
+
+`ActiveWindow()` 取 `keyWindow` 后不再调用 `isKeyWindow`：从 `-keyWindow` 拿到的窗口按定义就是
+key window，那个判断恒为真。
 
 按键流程：
 
@@ -164,25 +174,30 @@ UnityEngine.Input.GetAxisRaw
 
 ```text
 游戏调用 Cursor.set_visible / Cursor.set_lockState
-  -> Input.mm 更新 gVisible / gLockState
+  -> 核心 Cursor 状态层记录 visible / lockState      (Il2CppCursorInstall)
   -> Il2CppPointerSync()
   -> 核心 Il2CppPointerApply()
        锁定: 居中 + CGDisplayHideCursor + CGAssociate(0)
        释放: CGAssociate(1) + CGDisplayShowCursor
 ```
 
-`GcPointerWants()` 的规则：
+`GcPointerWants()` 直接返回核心的判定：
 
 ```cpp
-(gVisible == 0 || gLockState == 1) ? 锁定 : 释放
+Il2CppCursorWantsLock()   // (!visible || lockState == Locked) ? 锁定 : 释放
 ```
 
 锁定后 `CGAssociate(0)` 冻结系统指针，NSEvent 仍然持续给 `deltaX/deltaY`，所以镜头能一直转；
 释放后系统指针恢复，用于点 UI。
 
-指针锁定/显示隐藏/失焦释放/回焦恢复/窗口居中全部在
-`../Core/il2cpp_Core.mm` 的 `Il2CppPointer*` 里，本目录只提供“是否想锁”的策略和
-失焦/回焦回调。
+`Cursor` 的 4 个方法由 `../Core/il2cpp_Core.mm` 的 `Il2CppCursor*` 接管，原神没有 icall
+槽位，核心会自动退回 Dobby 生成的 trampoline。同步是事件驱动的：`Cursor` setter、失焦、
+回焦都会触发；回焦通知在 200ms 窗口内去重。
+
+本目录只保留两件核心做不了的事：
+
+- `GcPointerLost()` / `GcPointerGained()`：清本地的 `gDx/gDy`、`gSwallowedBtn`，释放按下中的键；
+- `GcAfterCursorSync()`：核心每次同步后回调，把 `gPosX/gPosY` 置中（见 4.4）。
 
 ### 4.4 鼠标位置
 
@@ -194,7 +209,17 @@ cursor -> 窗口内容区相对位置 -> Screen 像素坐标
 ```
 
 `INTERNAL_get_mousePosition` 被 hook 成返回 `gPosX/gPosY`，所以 UI 悬停/点击位置正确。
-光标在窗口外时上报画面中心，避免游戏把“一直朝边缘”当成角色自己走。
+
+光标移出窗口时钳制到内容区边缘，**不再上报画面中心**：旧做法会让游戏误以为指针停在屏幕
+中间，把中间那排 UI 按钮点亮。锁定态不会走到这条路径 —— 此时核心已经把物理指针 Warp 到
+窗口中心，采样不会越界。
+
+`gPosX/gPosY` 是游戏读的逻辑坐标，核心并不知道它的存在，所以需要两处配合：
+
+| 时机 | 处理 |
+|---|---|
+| 游戏调用 `Cursor` setter | 核心同步后回调 `GcAfterCursorSync()`，锁定时置中 |
+| 失焦后回焦 | `GcPointerGained()` 先把 `gDx/gDy` 清零，再按 `GcPointerWants()` 置中 |
 
 ## 5. 滚轮
 
@@ -219,8 +244,8 @@ scrollingDeltaX/Y
 | Hook | 作用 |
 |---|---|
 | `Input.get_mousePresent` | 始终返回 `true` |
-| `Cursor.set_visible` / `get_visible` | 维护 `gVisible` |
-| `Cursor.get_lockState` / `set_lockState` | 维护 `gLockState` |
+| `Cursor.set_visible` / `get_visible` | 由核心 `Il2CppCursor*` 接管，本目录不再挂钩 |
+| `Cursor.get_lockState` / `set_lockState` | 同上 |
 | `Rewired.Data.ConfigVars.GetPlatformVar_*` | 5 个平台开关改成 `false`，允许原生键鼠 |
 
 ## 7. 启动日志与排查
@@ -240,15 +265,19 @@ gcin: hook GetAxisRaw @+0x...
 gcin: hook INTERNAL_get_mousePosition @+0x...
 gcin: hook INTERNAL_get_mouseScrollDelta @+0x...
 gcin: hook get_mousePresent @+0x...
-gcin: hook set_visible/get_visible/get_lockState/set_lockState @+0x...
-gcin: NSEvent 缩放 screen=... view=... -> 2.000/2.000
 gcin: screen=...
-gcin: NSEvent monitor OK
-gcin: 安装完成 hooks=9 rewired=5
+cursor: hook set_visible    dobby code=0x... orig=0x...
+cursor: hook get_visible    dobby code=0x... orig=0x...
+cursor: hook get_lockState  dobby code=0x... orig=0x...
+cursor: hook set_lockState  dobby code=0x... orig=0x...
+gcin: sendEvent: 已接管
 ptr: 通用指针锁定已安装
+gcin: 安装完成 hooks=5 rewired=5
 ```
 
-常见失败日志：
+`hooks=5` 是 legacy Input 的 5 个 hook；`Cursor` 的 4 个由核心的 `Il2CppCursor*` 安装，不在这个计数里。
+
+常见失败日志（这些通过 `DmError` 输出到 `os_log`，正式版也能看到）：
 
 | 日志 | 含义 |
 |---|---|
@@ -256,7 +285,7 @@ ptr: 通用指针锁定已安装
 | `gcin: UnityInputState 未就绪` | `Input.GetKey` 形状不对，检查第一个 `bl` |
 | `gcin: Rewired ConfigVars 未就绪 (n)` | 5 个平台开关没找全 |
 | `gcin: hook ... 失败` | 方法入口不是可写的代码页，或跳转桩形状变了 |
-| `gcin: NSEvent monitor FAILED` | 当前进程没有 `NSEvent` 监视器 |
+| `cursor: hook ... 失败(无槽位且 Dobby 失败)` | 核心两路降级都没成功，指针层不会工作 |
 
 ## 8. 已知边界
 
@@ -266,3 +295,7 @@ ptr: 通用指针锁定已安装
   需要给未知轴加 trampoline 调原函数；
 - `Rewired ConfigVars` 目前只要至少 2 个补丁成功就会继续安装，日志里的 `rewired=n` 可确认实际数量；
 - 鼠标 delta 的 50ms 有效期用于避免松开鼠标后旧 delta 持续转镜头。
+- **游戏内的输入框无法打字**：本插件把非 Cmd 的 `keyDown` 吞掉（写位图给快捷键用），
+  AppKit 因此收不到字符事件。已确认原神的输入框由 Unity 自己绘制 —— 视图树里没有
+  `UITextField`/`UITextView`，`UINSInputView` 的 `insertText:` 从未被调用；直接放行事件
+  只会触发系统提示音。要修复需要定位游戏的输入框对象并主动激活它的原生输入框。

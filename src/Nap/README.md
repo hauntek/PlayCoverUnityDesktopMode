@@ -181,8 +181,8 @@ NSEvent deltaX / deltaY
 
 ```text
 游戏 Cursor.set_visible / set_lockState
-  -> Input.mm 更新 gIn.visible / gIn.lockState
-  -> DmPointerSync() -> Il2CppPointerSync()
+  -> 核心 Cursor 状态层记录 visible / lockState
+  -> Il2CppPointerSync()
   -> 核心:
        锁定: 居中 + CGDisplayHideCursor + CGAssociate(0)
        释放: CGAssociate(1) + CGDisplayShowCursor
@@ -248,7 +248,7 @@ Cursor: set_visible / get_visible / get_lockState / set_lockState
 - `get_mouseScrollDelta` 返回 `gIn.scrollX/scrollY` 并清零；
 - `GetMouseButton*` 读 `gIn.btn/btnDown/btnUp`；
 - `GetAxis("Horizontal"/"Vertical")` 由 `gIn.key` 合成；
-- `Cursor.set_visible/set_lockState` 更新 `gIn` 后调用 `DmPointerSync()`。
+- `Cursor.set_visible/set_lockState` 由核心的 Cursor 状态层接管后驱动同步。
 
 ## 7. 启动日志与排查
 
