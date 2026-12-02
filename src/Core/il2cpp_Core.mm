@@ -423,25 +423,21 @@ static inline int UnityApiResolve(UnityApi* api, const Il2CppAnchorImage* img, u
         }
     }
 
-    // 5) method_get_return_type / method_get_name: 同型, 最后一条 ldr 的 imm 是 1 和 2
+    // 5) method_get_return_type / method_get_name: 同一族解码桩(读 +0x38 再读子结构).
+    //    字段偏移和立即数每版都在换, 所以 imm 不可信.
+    //    但表里 return_type 永远排在 name 前面.
+    //    因此只按"成对 + 偏移小的当 rettype"来认, 与 imm 无关.
     {
-        int bestI = -1, bestJ = -1;
-        for (int i = 0; i < n && bestI < 0; i++) {
+        int cand[8], nc = 0;
+        for (int i = 0; i < n && nc < 8; i++) {
             const int a = UaRetLike(img, e[i].addr);
-            if (a < 0 || a > 2) continue;                 // 有的版本 rettype 读 +0
-            for (int j = i + 1; j < n && j <= i + 5; j++) {
-                const int b = UaRetLike(img, e[j].addr);
-                if (b < 0 || b > 2) continue;
-                if (a == b) continue;
-                if (a == 2)      { bestJ = i; bestI = j; }   // i 读 +0x10 -> name
-                else if (b == 2) { bestI = i; bestJ = j; }   // j 读 +0x10 -> name
-                else continue;                                // 两个都不是 name, 不猜
-                break;
-            }
+            if (a >= 0 && a <= 2) cand[nc++] = i;
         }
-        if (bestI >= 0) {
-            o_rettype = (uint32_t)(e[bestI].addr - anchor);
-            o_name    = (uint32_t)(e[bestJ].addr - anchor);
+        if (nc == 2 && cand[1] - cand[0] <= 5) {
+            o_rettype = (uint32_t)(e[cand[0]].addr - anchor);
+            o_name    = (uint32_t)(e[cand[1]].addr - anchor);
+        } else if (nc != 0) {
+            Il2CppAnchorLog("api: ret/name 候选 %d 个, 放弃配对", nc);
         }
     }
 
