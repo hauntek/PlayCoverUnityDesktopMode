@@ -406,24 +406,7 @@ static inline int UnityApiResolve(UnityApi* api, const Il2CppAnchorImage* img, u
         if (cgu == 1 && gu >= 0) o_unbox = (uint32_t)(e[gu].addr - anchor);
     }
 
-    // 4) method_get_param_count / method_get_param: ldrb+ret 后跟 ldrb w8; cmp
-    {
-        int hit = -1, count = 0;
-        for (int i = 0; i + 1 < n; i++) {
-            if (!UaLdrbW0Ret(img, e[i].addr)) continue;
-            const uintptr_t b1 = UaBody(img, e[i + 1].addr);
-            if ((UAW(img, b1, 0) & 0xFFC00000u) != 0x39400000u || (UAW(img, b1, 0) & 31) != 8) continue;
-            if ((UAW(img, b1, 1) & 0xFF000000u) != 0x6B000000u || (UAW(img, b1, 1) & 31) != 31) continue;
-            count++;
-            if (hit < 0) hit = i;
-        }
-        if (count == 1 && hit >= 0) {
-            o_pcount = (uint32_t)(e[hit].addr - anchor);
-            o_param  = (uint32_t)(e[hit + 1].addr - anchor);
-        }
-    }
-
-    // 5) method_get_return_type / method_get_name: 同一族解码桩(读 +0x38 再读子结构).
+    // 4) method_get_return_type / method_get_name: 同一族解码桩(读 +0x38 再读子结构).
     //    字段偏移和立即数每版都在换, 所以 imm 不可信.
     //    但表里 return_type 永远排在 name 前面.
     //    因此只按"成对 + 偏移小的当 rettype"来认, 与 imm 无关.
@@ -438,6 +421,35 @@ static inline int UnityApiResolve(UnityApi* api, const Il2CppAnchorImage* img, u
             o_name    = (uint32_t)(e[cand[1]].addr - anchor);
         } else if (nc != 0) {
             Il2CppAnchorLog("api: ret/name 候选 %d 个, 放弃配对", nc);
+        }
+    }
+
+    // 5) method_get_param_count / method_get_param: 两者在 API 表里永远相邻
+    //    param_count = name 之后第一个 "ldrb w0,[x0,#X]; ret", param = 它的下一项.
+    {
+        int hit = -1;
+        if (o_name != UA_NONE) {
+            const int ni = UaFindEntry(e, n, o_name, anchor);
+            if (ni >= 0)
+                for (int i = ni + 1; i + 1 < n; i++)
+                    if (UaLdrbW0Ret(img, e[i].addr)) { hit = i; break; }
+        }
+        if (hit < 0) {
+            // 兜底: 老版的三段式配对(要求全窗口唯一)
+            int count = 0;
+            for (int i = 0; i + 1 < n; i++) {
+                if (!UaLdrbW0Ret(img, e[i].addr)) continue;
+                const uintptr_t b1 = UaBody(img, e[i + 1].addr);
+                if ((UAW(img, b1, 0) & 0xFFC00000u) != 0x39400000u || (UAW(img, b1, 0) & 31) != 8) continue;
+                if ((UAW(img, b1, 1) & 0xFF000000u) != 0x6B000000u || (UAW(img, b1, 1) & 31) != 31) continue;
+                count++;
+                if (hit < 0) hit = i;
+            }
+            if (count != 1) hit = -1;
+        }
+        if (hit >= 0 && hit + 1 < n) {
+            o_pcount = (uint32_t)(e[hit].addr - anchor);
+            o_param  = (uint32_t)(e[hit + 1].addr - anchor);
         }
     }
 
