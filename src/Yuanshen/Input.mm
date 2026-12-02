@@ -5,13 +5,14 @@
 //   - Input.GetAxis/GetAxisRaw -> 鼠标视角 (MouseAxis1/2/3, Mouse X/Y/ScrollWheel)
 //   - Input.INTERNAL_get_mousePosition / INTERNAL_get_mouseScrollDelta
 //   - Cursor.* 只更新可见/锁定状态; 锁定/显示/失焦/回焦由 il2cpp_Core 统一处理
-//   - NSEvent 本地监视器: 移动/按键/滚轮/修饰键
+//   - NSApplication sendEvent: 接管(与绝区零一致): 移动/按键/滚轮/修饰键
 //
 // 与 ZZZ 的 Inject.mm/InputSystem 虚拟设备无关; 不调用 DmInputInit.
 #include "runtime.h"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
 #include <dispatch/dispatch.h>
@@ -201,6 +202,12 @@ static void ApplyModifierFlags(unsigned long flags) {
     if (gHeld[301] != (caps ? 1 : 0)) SendKey(301, caps);
 }
 
+static BOOL AppActive(void) {
+    Class appc = NSClassFromString(@"NSApplication");
+    id app = appc ? ((id(*)(id,SEL))objc_msgSend)(appc, sel_registerName("sharedApplication")) : nil;
+    return app ? ((BOOL(*)(id,SEL))objc_msgSend)(app, sel_registerName("isActive")) : NO;
+}
+
 static BOOL ActiveWindow(void) {
     Class appc = NSClassFromString(@"NSApplication");
     id app = appc ? ((id(*)(id, SEL))objc_msgSend)(appc, sel_registerName("sharedApplication")) : nil;
@@ -214,7 +221,9 @@ static BOOL ActiveWindow(void) {
 static void ReapplyKeys(void) {
     // 与绝区零一致: 不做 CGEventSourceKeyState 物理校验, 键保持到 keyUp/失焦.
     // 定时器只负责: 失焦时清空状态, 以及鼠标 delta 的 50ms 过期.
-    if (!ActiveWindow()) {
+    // 只有 app 真的退到后台才清键(失焦兜底); 窗口暂时不是 key 不代表不能输入,
+    // 否则按住的方向键会被这个 16ms 定时器反复清掉.
+    if (!AppActive()) {
         if (gState) {
             uint32_t *cur = *(uint32_t **)((uint8_t *)gState + 0x68);
             if (cur) { memset(cur, 0, 0x15 * 4); memset(gHeld, 0, sizeof gHeld); }
@@ -375,20 +384,44 @@ static void SetLockState(int s) {
     GcSyncPointer();
 }
 
-static void InstallInputSource(void) {
-    static id mon;
-    if (mon) return;
-    Class nse = NSClassFromString(@"NSEvent");
-    SEL add = NSSelectorFromString(@"addLocalMonitorForEventsMatchingMask:handler:");
-    if (!nse || ![nse respondsToSelector:add]) { DmLog("gcin: 无 NSEvent monitor"); return; }
+static id (^gGcEventBlock)(id);
+static IMP gGcOrigSendEvent;
 
-    const NSUInteger mask = (1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) |
-                            (1u << 25) | (1u << 26) | (1u << 5) | (1u << 6) |
-                            (1u << 7) | (1u << 22) | (1u << 10) | (1u << 11) | (1u << 12);
+// 与绝区零一致: 接管 -[NSApplication sendEvent:], 需要吞掉时不调用原实现.
+static void GcSendEvent(id self, SEL _cmd, id ev) {
+    const id keep = gGcEventBlock ? gGcEventBlock(ev) : ev;
+    if (!keep) return;                                  // 吞掉
+    if (gGcOrigSendEvent) ((void(*)(id,SEL,id))gGcOrigSendEvent)(self, _cmd, ev);
+}
+
+static void InstallInputSource(void) {
+    static int installed;
+    if (installed) return;
+    installed = 1;
+    Class appCls = NSClassFromString(@"NSApplication");
+    Method m = appCls ? class_getInstanceMethod(appCls, sel_registerName("sendEvent:")) : NULL;
+    if (!m) { DmLog("gcin: 无 sendEvent:"); return; }
+
     id (^blk)(id) = ^id(id ev) {
-        if (!ActiveWindow()) { gDx = gDy = 0; return ev; }
+        const long t = ((long(*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"type"));
+        const BOOL isKey = (t == 10 || t == 11 || t == 12);
+        // 点击窗口内容时, 系统不一定会把窗口设为 key(表现为标题栏一直灰、键盘无处投递).
+        // 这里在鼠标按下时主动补上这一步, 和"点标题栏就能聚焦"的行为对齐.
+        if (t == 1 || t == 3 || t == 25) {
+            id app = ((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"NSApplication"), sel_registerName("sharedApplication"));
+            if (app && !((BOOL(*)(id,SEL))objc_msgSend)(app, sel_registerName("isActive")))
+                ((void(*)(id,SEL,BOOL))objc_msgSend)(app, sel_registerName("activateIgnoringOtherApps:"), YES);
+            id win = ((id(*)(id,SEL))objc_msgSend)(ev, sel_registerName("window"));
+            if (win && !((BOOL(*)(id,SEL))objc_msgSend)(win, sel_registerName("isKeyWindow")))
+                ((void(*)(id,SEL))objc_msgSend)(win, sel_registerName("makeKeyWindow"));
+        }
+        if (!ActiveWindow()) {
+            gDx = gDy = 0;
+            // 键盘不能跟着一起放行: 否则"按下时是 key、松开时不是 key"就会漏掉 keyUp,
+            // 我们写的位图里那个键会一直亮着(表现为角色一直走), 必须让 keyUp 也能清状态.
+            if (!isKey) return ev;
+        }
         @try {
-            const long t = ((long(*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"type"));
             switch (t) {
                 case 1: case 2: {
                     const BOOL down = (t == 1);
@@ -397,8 +430,8 @@ static void InstallInputSource(void) {
                     if (down) {
                         if (Il2CppPointerIsLocked()) { gSwallowedBtn[0] = 1; return nil; }
                     } else {
+                        // 只有"按下被吞过"才吞抬起; 否则系统会收不到抬起, 触摸卡在按下
                         if (gSwallowedBtn[0]) { gSwallowedBtn[0] = 0; return nil; }
-                        if (Il2CppPointerIsLocked()) return nil;
                     }
                     break;
                 }
@@ -410,7 +443,6 @@ static void InstallInputSource(void) {
                     }
                     SendKey(324, false);
                     if (gSwallowedBtn[1]) { gSwallowedBtn[1] = 0; return nil; }
-                    if (Il2CppPointerIsLocked()) return nil;
                     break;
                 }
                 case 25: case 26: {
@@ -421,7 +453,6 @@ static void InstallInputSource(void) {
                     }
                     SendKey(325, false);
                     if (gSwallowedBtn[2]) { gSwallowedBtn[2] = 0; return nil; }
-                    if (Il2CppPointerIsLocked()) return nil;
                     break;
                 }
                 case 22: {
@@ -454,6 +485,7 @@ static void InstallInputSource(void) {
                     const BOOL cmd = (flags & kCommandHeld) != 0;
                     const int code = MacKeyToUnity(kc);
                     if (!code) return ev;                       // 未映射: 放行
+                    if ((unsigned)code >= sizeof gHeld) return ev;  // 超出位图范围(F17+等): 不接管, 也不越界读 gHeld
                     if (code == 309 || code == 310) return ev;  // GUI 键交给系统
                     if (t == 10 && cmd) return ev;              // Cmd+键: 交给 macOS
                     if (t == 10 && EvBool(ev, @"isARepeat")) return nil; // 重复键吞掉
@@ -470,8 +502,10 @@ static void InstallInputSource(void) {
         } @catch (NSException *e) { (void)e; }
         return ev;
     };
-    mon = ((id(*)(id, SEL, NSUInteger, id))objc_msgSend)((id)nse, add, mask, blk);
-    DmLog("gcin: NSEvent monitor %s", mon ? "OK" : "FAILED");
+    gGcEventBlock = blk;
+    gGcOrigSendEvent = method_getImplementation(m);
+    method_setImplementation(m, (IMP)GcSendEvent);
+    DmLog("gcin: sendEvent: 已接管");
 }
 
 static void StartReapply(void) {
