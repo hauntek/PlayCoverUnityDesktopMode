@@ -5,12 +5,12 @@
 - **原神**：`com.miHoYo.Yuanshen`
 - **绝区零**：`com.miHoYo.Nap`
 
-在 **原神 7.2.0** 和 **绝区零 3.3.1** 上测试，PC UI、键鼠、鼠标视角、滚轮、指针锁定、
+在 **原神 6.7.0 ~ 7.2.0** 和 **绝区零 2.8.0 ~ 3.4.0** 上测试，PC UI、键鼠、鼠标视角、滚轮、指针锁定、
 窗口切回游戏等功能全部正常。
 
 ## 支持的游戏与功能
 
-### 原神 7.2.0
+### 原神 6.7.0 ~ 7.2.0
 
 | 功能 | 实现 |
 |---|---|
@@ -24,18 +24,19 @@
 
 详细实现见 [src/Yuanshen/README.md](src/Yuanshen/README.md)。
 
-### 绝区零 3.3.1
+### 绝区零 2.8.0 ~ 3.4.0
 
 | 功能 | 实现 |
 |---|---|
 | PC UI | 交换 `LayoutPlatformSettingContext.IsShowOnUIInner` 的两条布局分支目标 |
 | 键盘绑定 | UnityFramework 文件特征码命中后把 `b.ne` 改成 `b` |
-| PC 鼠标兼容 | `Foundation.MouseInputEnhancement` 方法替身，避免 PC 布局空引用 |
+| 布局分支定位 | 按 `IsShowOnUIInner` 体内第 4 / 第 6 条 `tbnz` 定位并交换目标，不写死偏移 |
+| PC 鼠标兼容 | **不替身** `Foundation.MouseInputEnhancement`：只要虚拟鼠标设备存在，游戏原生指针逻辑即可正常工作 |
 | 键盘 | NSEvent → `kMacKeys` → InputSystem 虚拟键盘位图 + legacy `gIn.key` |
 | 鼠标视角 | NSEvent delta × `Screen/view` → `StateEvent +0x20` → InputSystem `Mouse.current.delta` |
 | 滚轮 | NSEvent `scrollWheel` → InputSystem scroll + `Input.mouseScrollDelta` |
 | 指针锁定 | `Cursor.visible/lockState` → `Il2CppPointerSync` → `CGAssociate(0/1)` |
-| 其它 | 15 个 legacy Input/Cursor hook、CADisplayLink 帧泵、失焦释放、回焦恢复 |
+| 其它 | 15 个 legacy Input/Cursor hook、CADisplayLink 帧泵、失焦释放、回焦恢复；按键事件吞掉不生成触摸（标题栏等窗口装饰除外） |
 
 详细实现见 [src/Nap/README.md](src/Nap/README.md)。
 
