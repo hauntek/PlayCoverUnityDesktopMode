@@ -618,9 +618,11 @@ static void DmSendEvent(id self, SEL _cmd, id event) {
             int b = (type == 1) ? 0 : (type == 3) ? 1 : 2;
             int cc = (int)((long(*)(id,SEL))objc_msgSend)(event, sel_registerName("clickCount"));
             DmOnNSEventButton(b, 1, cc);
+            consumed = 1;                                            // 不放行: 系统不再合成触摸
         } else if (type == 2 || type == 4 || type == 26) {               // up
             int b = (type == 2) ? 0 : (type == 4) ? 1 : 2;
             DmOnNSEventButton(b, 0, 0);
+            consumed = 1;
         } else if (type == 22) {                                         // scrollWheel
             BOOL precise = ((BOOL(*)(id,SEL))objc_msgSend)(event, sel_registerName("hasPreciseScrollingDeltas"));
             double sx = ((double(*)(id,SEL))objc_msgSend)(event, sel_registerName("scrollingDeltaX"));
