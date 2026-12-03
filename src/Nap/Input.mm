@@ -264,6 +264,22 @@ static uint16_t sButtons, sClickCount;
 static volatile int sDirty;
 static int gResolved, gTries;
 
+// 引擎自己的输入时间(InputSystem.currentTime). 用它作为 StateEvent 的时间戳,
+// 事件才会落在当前帧; 用 CACurrentMediaTime() 会和引擎时钟不同基准, 事件被判成历史。
+static Il2CppMethod gCurrentTime;
+static double EngineInputTime(void) {
+    if (!gCurrentTime.info) {
+        const char *as[] = { "Unity.InputSystem.dll", "UnityEngine.InputSystem.dll" };
+        for (int i = 0; i < 2 && !gCurrentTime.info; i++)
+            gCurrentTime = Il2CppResolve(as[i], "UnityEngine.InputSystem", "InputSystem", "get_currentTime", 0, NULL);
+    }
+    if (!gCurrentTime.info) return 0.0;
+    void *exc = NULL;
+    void *box = gIl2CppApi.runtime_invoke(gCurrentTime.info, NULL, NULL, &exc);
+    if (!box || exc || !gIl2CppApi.object_unbox) return 0.0;
+    return *(double *)gIl2CppApi.object_unbox(box);
+}
+
 static void *Invoke(Il2CppMethod *m, void *obj, void **args) {
     if (!m || !m->info) return NULL;
     void *exc = NULL;
@@ -394,6 +410,10 @@ static void QueueMouse(void) {
     uint16_t zero16 = 0;
     memcpy((uint8_t*)ev + 0x32, &zero16, 2);            // displayIndex
     memcpy((uint8_t*)ev + 0x34, &sClickCount, 2);       // clickCount
+    double now = EngineInputTime();
+    if (now > 0.0) memcpy((uint8_t*)ev + 0x0C, &now, 8);   // header time: 引擎时钟
+    uint32_t eventId = 0;
+    memcpy((uint8_t*)ev + 0x10, &eventId, 4);               // header eventId
     static int isStruct = -1;
     if (isStruct < 0) {
         const void *p0 = gIl2CppApi.method_get_param(gQueue.info, 0);
@@ -471,6 +491,12 @@ extern "C" void DmOnNSEventButton(int button, int down, int clickCount) {
     if (down) { sButtons |= (uint16_t)(1u << button); sClickCount = (uint16_t)(clickCount < 1 ? 1 : clickCount > 3 ? 3 : clickCount); }
     else { sButtons &= (uint16_t)~(1u << button); sClickCount = 0; }
     sDirty = 1;
+    if (gMouseDev) {
+        // 立即投递按键; 位移发出去但不清零, 否则点击会吞掉同一时刻的镜头移动
+        float keepDx = sDx, keepDy = sDy;
+        QueueMouse();
+        sDx = keepDx; sDy = keepDy;
+    }
     static int n; if (n++ < 8) DmLog("isys: 鼠标键 %d %s", button, down ? "down" : "up");
 }
 // 指针位置: px/py 为窗口内 0..1 的比例(左下原点), 换算成屏幕像素
