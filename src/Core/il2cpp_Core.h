@@ -134,6 +134,12 @@ int  Il2CppPointerShouldSkipMove(void); // 消费焦点/锁定后的首帧位移
 void Il2CppPointerCenterCursor(void);
 int  Il2CppPointerActive(void);         // NSApp.isActive: 是否在前台
 
+// ---------- 原生文本输入焦点 ----------
+// Unity 的输入框由 UIKit 的 UITextField/UITextView 承载时, 游戏侧在打字期间
+// 需要把按键交还给 AppKit, 否则文本输入通路被吞掉。
+void Il2CppTextInputObserve(void);   // 安装 begin/end editing 通知监听(只装一次)
+int  Il2CppTextInputFocused(void);   // 1 = 文本编辑框正在接受输入
+
 // ---------- 通用 Cursor 状态 (UnityEngine.Cursor) ----------
 // 接管 set/get_visible 与 get/set_lockState, 记录游戏想要的状态并驱动上面的指针层.
 // 每种方法先试 icall 槽位(UnityFramework 形态), 不适用时退回代码页跳板(静态链接形态).
