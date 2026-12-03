@@ -424,7 +424,8 @@ static void QueueMouse(void) {
     if (isStruct) { void *v[1] = { &ev }; Invoke(&gQueue, NULL, v); }
     else { void *v[1] = { ev }; Invoke(&gQueue, NULL, v); }
     sClickCount = 0;
-    sDx = sDy = sScrollX = sScrollY = 0; sDirty = 0;
+    sDx = sDy = sScrollX = sScrollY = 0;
+    sDirty = 0;
 }
 
 static void Pump(void);
@@ -491,12 +492,7 @@ extern "C" void DmOnNSEventButton(int button, int down, int clickCount) {
     if (down) { sButtons |= (uint16_t)(1u << button); sClickCount = (uint16_t)(clickCount < 1 ? 1 : clickCount > 3 ? 3 : clickCount); }
     else { sButtons &= (uint16_t)~(1u << button); sClickCount = 0; }
     sDirty = 1;
-    if (gMouseDev) {
-        // 立即投递按键; 位移发出去但不清零, 否则点击会吞掉同一时刻的镜头移动
-        float keepDx = sDx, keepDy = sDy;
-        QueueMouse();
-        sDx = keepDx; sDy = keepDy;
-    }
+    if (gMouseDev) QueueMouse();
     static int n; if (n++ < 8) DmLog("isys: 鼠标键 %d %s", button, down ? "down" : "up");
 }
 // 指针位置: px/py 为窗口内 0..1 的比例(左下原点), 换算成屏幕像素
