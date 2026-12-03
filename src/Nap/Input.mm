@@ -74,6 +74,8 @@ extern "C" int DmHandleKeyEvent(unsigned short scancode, int type, unsigned long
         if (SetKey(301, caps)) SendGameKey(301, caps);
         return 0;                                           // flagsChanged 放行(参考实现同样)
     }
+    // 文本输入框聚焦时: 不注入、不吞, 事件原样交给 AppKit 走文本输入通路
+    if (Il2CppTextInputFocused()) return 0;
     if (type == 10 && (flags & CommandHeld)) return 0;      // Cmd+键: 交给 macOS
     if (type == 10 && isRepeat) return 1;                    // 重复键吞掉
     bool pressed = (type == 10);
@@ -626,6 +628,7 @@ void DmInstallSwizzles(void) {
     Class uv = NSClassFromString(@"UnityView");
     if (!uv) { DmError("swizzle: UnityView 不存在"); return; }
     SwizzleInstance(uv, @selector(keyCommands), (IMP)DmKeyCommands, &gOrigKeyCommands);
+    Il2CppTextInputObserve();     // 记录文本框焦点: 打字时按键要交还 AppKit
     Class app = NSClassFromString(@"NSApplication");
     if (app) SwizzleInstance(app, sel_registerName("sendEvent:"), (IMP)DmSendEvent, &gOrigSendEvent);
     DmLog("swizzle: NSApplication sendEvent 已接管");
