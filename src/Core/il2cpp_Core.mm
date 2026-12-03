@@ -1381,3 +1381,39 @@ int Il2CppCursorInstall(int deferSync, void (*onSync)(void)) {
     installed = hooked == 4;
     return installed;
 }
+
+// ===================== 原生文本输入焦点 =====================
+// Unity text fields are backed by UIKit's UITextField / UITextView. Watching the
+// begin/end editing notifications is enough to know whether the player is typing.
+
+#import <UIKit/UIKit.h>
+
+static __weak UIView* gTextEditor;
+
+void Il2CppTextInputObserve(void) {
+    static int observed;
+    if (observed) return;
+    observed = 1;
+    NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[ UITextFieldTextDidBeginEditingNotification,
+                                       UITextViewTextDidBeginEditingNotification ]) {
+        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification* note) {
+            gTextEditor = note.object;
+            Il2CppLog("text: begin editing %s\n", [NSStringFromClass([note.object class]) UTF8String]);
+        }];
+    }
+    for (NSNotificationName name in @[ UITextFieldTextDidEndEditingNotification,
+                                       UITextViewTextDidEndEditingNotification ]) {
+        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification* note) {
+            if (note.object == gTextEditor) gTextEditor = nil;
+            Il2CppLog("text: end editing\n");
+        }];
+    }
+    Il2CppLog("text: 文本框焦点监听已安装\n");
+}
+
+int Il2CppTextInputFocused(void) {
+    UIView* editor = gTextEditor;
+    if (editor && [editor isFirstResponder]) return 1;
+    return 0;
+}
