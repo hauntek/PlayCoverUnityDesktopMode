@@ -578,6 +578,7 @@ static void SwizzleInstance(Class cls, SEL sel, IMP newImp, IMP *origOut) {
 }
 
 static IMP gOrigSendEvent = NULL;
+static int sTouchPassthrough;   // 本次左键按下已交给系统合成触摸, 抬起需配对放行
 static void DmSendEvent(id self, SEL _cmd, id event) {
     int consumed = 0;
     BOOL inContent = NO;
@@ -623,10 +624,23 @@ static void DmSendEvent(id self, SEL _cmd, id event) {
         } else if (type == 1 || type == 3 || type == 25) {               // down
             int b = (type == 1) ? 0 : (type == 3) ? 1 : 2;
             int cc = (int)((long(*)(id,SEL))objc_msgSend)(event, sel_registerName("clickCount"));
+            // 指针未锁定时(UI 模式), 左键交给系统合成 UITouch: 公告网页等原生视图
+            // 只认触摸, 收不到我们合成的虚拟鼠标事件. 其余按键/滚轮仍走虚拟设备.
+            if (b == 0 && !Il2CppPointerIsLocked() && inContent) {
+                sTouchPassthrough = 1;
+                if (gOrigSendEvent) ((void(*)(id,SEL,id))gOrigSendEvent)(self, _cmd, event);
+                return;
+            }
             DmOnNSEventButton(b, 1, cc);
             consumed = 1;                                            // 不放行: 系统不再合成触摸
         } else if (type == 2 || type == 4 || type == 26) {               // up
             int b = (type == 2) ? 0 : (type == 4) ? 1 : 2;
+            // 按下时放行过的左键, 抬起也一并放行, 否则系统触摸停在按下状态
+            if (b == 0 && sTouchPassthrough) {
+                sTouchPassthrough = 0;
+                if (gOrigSendEvent) ((void(*)(id,SEL,id))gOrigSendEvent)(self, _cmd, event);
+                return;
+            }
             DmOnNSEventButton(b, 0, 0);
             consumed = 1;
         } else if (type == 22) {                                         // scrollWheel
