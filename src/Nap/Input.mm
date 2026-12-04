@@ -86,7 +86,6 @@ extern "C" int DmHandleKeyEvent(unsigned short scancode, int type, unsigned long
 
 // ===================== Input.mm =====================
 // 输入层: 全部基于 il2cpp_Core (锚点/veneer/icall 槽位)
-// 参考 ZZZDesktopMode 的输入层: 只替换 __DATA 里的 icall 缓存指针
 
 extern Il2CppImage gIl2CppFw;
 #import <CoreGraphics/CoreGraphics.h>
@@ -243,7 +242,7 @@ void DmInputSetKey(int key, bool down) {
 }
 
 // ===================== Inject.mm =====================
-// InputSystem 鼠标注入（与 ZZZDesktopMode 记录一致）
+// InputSystem 鼠标注入
 //   1. 主线程 dispatch 定时器驱动（il2cpp 调用必须在已 attach 的线程）
 //   2. 静态 InputSystem.AddDevice("Mouse","NapDesktopMouse","") -> FastMouse(即 Mouse.current)
 //   3. StateEvent.From(dev,&ev,Allocator.Temp) -> 校验 ev+0x14=='MOUS'
