@@ -35,6 +35,7 @@ void DmGcInputStart(void);   // 原神键鼠/滚轮输入
 void DmZzzEntry(void);
 void DmZzzUiStart(void);
 void DmZzzInputStart(void);
+void DmZzzRenderScaleTraceStart(void);   // renderScale 倍率改写(hook set_renderScale)
 
 // ---- UnityView swizzling / 窗口焦点 ----
 void DmInstallSwizzles(void);
