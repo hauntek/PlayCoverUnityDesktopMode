@@ -18,7 +18,7 @@ xcrun --sdk macosx clang -target arm64-apple-ios15.0-macabi \
   -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore \
   -lc++ -o libUnityDesktopModeSkeleton.dylib \
   src/Core/il2cpp_Core.mm \
-  src/Nap/runtime.mm src/Nap/UI.mm src/Nap/Input.mm \
+  src/Nap/runtime.mm src/Nap/UI.mm src/Nap/Input.mm src/Nap/RenderScaleTrace.mm \
   src/Yuanshen/runtime.mm src/Yuanshen/UI.mm src/Yuanshen/Input.mm src/runtime.mm \
   .build/libdobby.a
 codesign -f -s - --timestamp=none libUnityDesktopModeSkeleton.dylib
