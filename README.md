@@ -93,9 +93,10 @@ Dobby 只在“方法没有 icall 槽位”时使用（原神这类静态链接�
 
 1. 打开 PlayCover，选中要注入的游戏；
 2. 进入 **设置 → 键盘映射 → 关闭键盘映射布局**；
-3. 进入 **设置 → 杂项 → 添加自定义 dylib**；
-4. 选择 `UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib`；
-5. 启动游戏。
+3. 进入 **设置 → 图像设置 → 选择iOS机型 → iPad Pro (13-inch) (7th gen) | M4 | 8GB**；
+4. 进入 **设置 → 杂项 → 添加自定义 dylib**；
+5. 选择 `UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib`；
+6. 启动游戏。
 
 PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 
