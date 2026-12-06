@@ -8,6 +8,22 @@
 在 **原神 6.7.0 ~ 7.2.0** 和 **绝区零 2.8.0 ~ 3.4.0** 上测试，PC UI、键鼠、鼠标视角、滚轮、指针锁定、
 窗口切回游戏等功能全部正常。
 
+## 游戏内使用（PlayCover 4.0.0+）
+
+实际使用时不要手动塞进 app，直接用 **PlayCover 4.0.0 或更高版本** 的自定义 dylib 注入：
+
+1. 打开 PlayCover，选中要注入的游戏；
+2. 进入 **设置 → 键盘映射 → 关闭键盘映射布局**；
+3. 进入 **设置 → 图像设置 → 选择iOS机型 → iPad Pro (13-inch) (7th gen) | M4 | 8GB**；
+4. 进入 **设置 → 杂项 → 添加自定义 dylib**；
+5. 选择 `UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib`；
+6. 启动游戏。
+
+PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
+
+> 不要同时把 dylib 复制到游戏的 `Frameworks/UserPlugins/`，否则会和
+> PlayCover 自定义 dylib 重复加载。之前手动放过副本的，先删除 app 内的副本。
+
 ## 支持的游戏与功能
 
 ### 原神 6.7.0 ~ 7.2.0
@@ -86,22 +102,6 @@ UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib
 
 Dobby 只在“方法没有 icall 槽位”时使用（原神这类静态链接引擎）。绝区零有槽位，
 仍然走 icall 槽位替换，不触碰代码页。
-
-## 游戏内使用（PlayCover 4.0.0+）
-
-实际使用时不要手动塞进 app，直接用 **PlayCover 4.0.0 或更高版本** 的自定义 dylib 注入：
-
-1. 打开 PlayCover，选中要注入的游戏；
-2. 进入 **设置 → 键盘映射 → 关闭键盘映射布局**；
-3. 进入 **设置 → 图像设置 → 选择iOS机型 → iPad Pro (13-inch) (7th gen) | M4 | 8GB**；
-4. 进入 **设置 → 杂项 → 添加自定义 dylib**；
-5. 选择 `UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib`；
-6. 启动游戏。
-
-PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
-
-> 不要同时把 dylib 复制到游戏的 `Frameworks/UserPlugins/`，否则会和
-> PlayCover 自定义 dylib 重复加载。之前手动放过副本的，先删除 app 内的副本。
 
 ## src/Core 做了什么
 
