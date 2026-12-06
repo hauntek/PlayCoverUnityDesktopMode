@@ -30,6 +30,7 @@
 | 功能 | 实现 |
 |---|---|
 | PC UI | 交换 `LayoutPlatformSettingContext.IsShowOnUIInner` 的两条布局分支目标 |
+| 渲染分辨率 | hook `UniversalRenderPipelineAsset.set_renderScale`，把游戏传入的倍率 ×2（低/中/高 → 2560×1440 / 3200×1800 / 3840×2160） |
 | 键盘绑定 | UnityFramework 文件特征码命中后把 `b.ne` 改成 `b` |
 | 布局分支定位 | 按 `IsShowOnUIInner` 体内第 4 / 第 6 条 `tbnz` 定位并交换目标，不写死偏移 |
 | 键盘 | NSEvent sendEvent → `kMacKeys` → InputSystem 虚拟键盘位图 + legacy `gIn.key` |
