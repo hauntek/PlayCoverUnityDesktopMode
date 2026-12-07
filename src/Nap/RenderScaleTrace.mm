@@ -1,54 +1,39 @@
-// 绝区零 renderScale 调用追踪 —— 只读
-//
-// 目的: 在真实运行时确认 "谁在什么时候把 renderScale 设成了多少",
-//       尤其是切换 渲染精度(低/中/高) 时到底发生了什么.
-//
-// 做法: 在 UniversalRenderPipelineAsset.set_renderScale 上加一个只读 hook,
-//       打印 (this, 传入倍率), 然后原样调用原函数. 不修改任何值.
-//
-// 依据(3.4.0 反汇编):
-//   set_renderScale @0x13c07f34:
-//       09: mov  x0, x19
-//       10: bl   ValidateRenderScale
-//       11: str  s0, [x19, #0xd0]     ; renderScale 存 +0xd0
-//   反汇编确认(前 12 条):
-//       03: mov x19, x0            ; x0 = this (不是 MethodInfo!)
-//       10: bl  ValidateRenderScale ; Validate(this)
-//       11: str s0, [x19, #0xd0]   ; s0 = 倍率
-//   这是原生方法, 签名就是:
-//        void set_renderScale(URPAsset* self, float scale)
+// 绝区零场景渲染倍率与原有诊断。
 #include "runtime.h"
 
 #import <Foundation/Foundation.h>
 #include <string.h>
+#include <atomic>
+#include <cmath>
 #include <dlfcn.h>
 #include "dobby.h"
 
 #define DM_RS_TRACE 1
 
-// 1 = 把游戏传入的倍率乘以 DM_RS_MULT; 0 = 原样透传(只观察)
-#define DM_RS_SCALE_ENABLE 1
-#define DM_RS_MULT 2.0f
-
-// 原生方法签名: (this, float)
+constexpr float kRenderMultiplier = 2.0f;
 typedef void (*FnSetRenderScale)(void* self, float scale);
 static FnSetRenderScale orig_setRenderScale;
+// Older game versions keep their previous default. The 3.4.0 menu starts off.
+static std::atomic<bool> highQuality{true};
+static std::atomic<int> traceCount{0};
 
 static void HookSetRenderScale(void* self, float scale) {
-    static int n;
-#if DM_RS_SCALE_ENABLE
-    const float want = scale * DM_RS_MULT;
-    if (n++ < 60) {
-        DmLog("rstr: set_renderScale(self=%p, %.4f x %.1f -> %.4f) [#%d]",
-              self, (double)scale, (double)DM_RS_MULT, (double)want, n);
+    const float applied = highQuality.load() ? scale * kRenderMultiplier : scale;
+    if (traceCount.fetch_add(1) < 60) {
+        DmLog("rstr: set_renderScale(self=%p, %.4f -> %.4f)", self, (double)scale, (double)applied);
     }
-    if (orig_setRenderScale) orig_setRenderScale(self, want);
-#else
-    if (n++ < 60) {
-        DmLog("rstr: set_renderScale(self=%p, scale=%.4f) [#%d]", self, (double)scale, n);
-    }
-    if (orig_setRenderScale) orig_setRenderScale(self, scale);
-#endif
+    if (orig_setRenderScale) orig_setRenderScale(self, applied);
+}
+
+bool DmZzzRenderQualityAvailable(void) {
+    return orig_setRenderScale != nullptr;
+}
+
+bool DmZzzSetRenderQuality(bool enabled, void* asset, float baseline) {
+    if (!orig_setRenderScale || !asset || !std::isfinite(baseline) || baseline <= 0) return false;
+    highQuality.store(enabled);
+    HookSetRenderScale(asset, baseline);
+    return true;
 }
 
 typedef float (*FnGetRenderScale)(void* self);
@@ -56,7 +41,7 @@ static FnGetRenderScale real_getRenderScale;
 
 void DmZzzRenderScaleTraceStart(void) {
 #if DM_RS_TRACE
-    DmLog("rstr: ===== renderScale 调用追踪(只读) =====");
+    highQuality.store(![[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqualToString:@"3.4.0"]);
     void* urp = Il2CppClass("Unity.RenderPipelines.Universal.Runtime.dll",
                             "UnityEngine.Rendering.Universal", "UniversalRenderPipelineAsset");
     if (!urp) { DmLog("rstr: 找不到 UniversalRenderPipelineAsset"); return; }
