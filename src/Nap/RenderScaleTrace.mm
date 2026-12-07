@@ -94,11 +94,12 @@ void DmZzzRenderScaleTraceStart(void) {
 #endif
 }
 
-// 角色场景渲染目标放大
-//   ESC 角色界面 / 主界面背景 3D 走的是自己的 RenderTexture, 尺寸写死在名字里
-//   (RTUnit<N>,UIGalgamePageController_<W>x<H>_ARGB32), 不经过 set_renderScale,
-//   所以切低/中/高 时角色界面一直是原尺寸. 这里每 0.25 秒扫一遍所有相机的
-//   targetTexture, 命中的按 DM_RT_SCALE 放大重建.
+// 渲染目标放大
+//   游戏里不少界面(ESC 角色界面 / 主界面背景 3D / 其它)走的是自己的 RenderTexture,
+//   尺寸写死在名字里(RTUnit<N>,<Xxx>_<W>x<H>_ARGB32), 不经过 set_renderScale,
+//   所以切低/中/高 时这些界面一直是原尺寸, 看着糊.
+//   这里每 0.25 秒扫一遍所有相机的 targetTexture, 名字是 RTUnit 开头的就按
+//   DM_RT_SCALE 放大重建.
 #define DM_RT_SCALE 2
 
 void DmResizeSceneTargets(void) {
@@ -136,20 +137,13 @@ void DmResizeSceneTargets(void) {
         Str* name = (Str*)gIl2CppApi.runtime_invoke(getName.info, tex, NULL, &exc);
         if (!name || name->length < 40 || name->length > 128) continue;
 
-        // 名字必须是角色场景那一类 RT
+        // 只认 RTUnit 开头的渲染目标
         const int32_t len = name->length;
-        bool scene = false;
-        static const char* kNames[] = { "UIGalgamePageController", "UIMainPageBG3DModelController" };
-        for (int32_t i = 0; i < len && !scene; i++) {
-            for (int t = 0; t < 2 && !scene; t++) {
-                const int32_t sub = (int32_t)strlen(kNames[t]);
-                if (i + sub > len) continue;
-                int32_t k = 0;
-                while (k < sub && name->chars[i + k] == (uint16_t)kNames[t][k]) k++;
-                if (k == sub) scene = true;
-            }
-        }
-        if (!scene) continue;
+        static const char kUnit[] = "RTUnit";
+        if (len < 12) continue;
+        bool isUnit = true;
+        for (int k = 0; k < 6; k++) if (name->chars[k] != (uint16_t)kUnit[k]) { isUnit = false; break; }
+        if (!isUnit) continue;
 
         // 从名字里取 _<宽>x<高>_
         int ow = 0, oh = 0;
