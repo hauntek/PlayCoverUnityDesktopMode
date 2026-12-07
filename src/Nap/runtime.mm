@@ -6,6 +6,5 @@ void DmZzzEntry(void) {
     DmZzzUiStart();
     DmZzzInputStart();
     DmZzzRenderScaleTraceStart();
-    DmZzzRenderControlsStart();
     DmLog("boot: ok");
 }
