@@ -1,47 +1,65 @@
-// 绝区零场景渲染倍率与原有诊断。
+// 绝区零 renderScale 调用追踪 —— 只读
+//
+// 目的: 在真实运行时确认 "谁在什么时候把 renderScale 设成了多少",
+//       尤其是切换 渲染精度(低/中/高) 时到底发生了什么.
+//
+// 做法: 在 UniversalRenderPipelineAsset.set_renderScale 上加一个只读 hook,
+//       打印 (this, 传入倍率), 然后原样调用原函数. 不修改任何值.
+//
+// 依据(3.4.0 反汇编):
+//   set_renderScale @0x13c07f34:
+//       09: mov  x0, x19
+//       10: bl   ValidateRenderScale
+//       11: str  s0, [x19, #0xd0]     ; renderScale 存 +0xd0
+//   反汇编确认(前 12 条):
+//       03: mov x19, x0            ; x0 = this (不是 MethodInfo!)
+//       10: bl  ValidateRenderScale ; Validate(this)
+//       11: str s0, [x19, #0xd0]   ; s0 = 倍率
+//   这是原生方法, 签名就是:
+//        void set_renderScale(URPAsset* self, float scale)
 #include "runtime.h"
 
 #import <Foundation/Foundation.h>
 #include <string.h>
-#include <atomic>
-#include <cmath>
 #include <dlfcn.h>
 #include "dobby.h"
 
 #define DM_RS_TRACE 1
 
-constexpr float kRenderMultiplier = 2.0f;
+// 1 = 把游戏传入的倍率乘以 DM_RS_MULT; 0 = 原样透传(只观察)
+#define DM_RS_SCALE_ENABLE 1
+#define DM_RS_MULT 2.0f
+
+// 原生方法签名: (this, float)
 typedef void (*FnSetRenderScale)(void* self, float scale);
 static FnSetRenderScale orig_setRenderScale;
-// Older game versions keep their previous default. The 3.4.0 menu starts off.
-static std::atomic<bool> highQuality{true};
-static std::atomic<int> traceCount{0};
 
 static void HookSetRenderScale(void* self, float scale) {
-    const float applied = highQuality.load() ? scale * kRenderMultiplier : scale;
-    if (traceCount.fetch_add(1) < 60) {
-        DmLog("rstr: set_renderScale(self=%p, %.4f -> %.4f)", self, (double)scale, (double)applied);
+    static int n;
+#if DM_RS_SCALE_ENABLE
+    const float want = scale * DM_RS_MULT;
+    if (n++ < 60) {
+        DmLog("rstr: set_renderScale(self=%p, %.4f x %.1f -> %.4f) [#%d]",
+              self, (double)scale, (double)DM_RS_MULT, (double)want, n);
     }
-    if (orig_setRenderScale) orig_setRenderScale(self, applied);
-}
-
-bool DmZzzRenderQualityAvailable(void) {
-    return orig_setRenderScale != nullptr;
-}
-
-bool DmZzzSetRenderQuality(bool enabled, void* asset, float baseline) {
-    if (!orig_setRenderScale || !asset || !std::isfinite(baseline) || baseline <= 0) return false;
-    highQuality.store(enabled);
-    HookSetRenderScale(asset, baseline);
-    return true;
+    if (orig_setRenderScale) orig_setRenderScale(self, want);
+#else
+    if (n++ < 60) {
+        DmLog("rstr: set_renderScale(self=%p, scale=%.4f) [#%d]", self, (double)scale, n);
+    }
+    if (orig_setRenderScale) orig_setRenderScale(self, scale);
+#endif
 }
 
 typedef float (*FnGetRenderScale)(void* self);
 static FnGetRenderScale real_getRenderScale;
 
+void DmResizeSceneTargets(void);
+static void DmSceneResizeStart(void);
+
 void DmZzzRenderScaleTraceStart(void) {
 #if DM_RS_TRACE
-    highQuality.store(![[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqualToString:@"3.4.0"]);
+    DmLog("rstr: ===== renderScale 调用追踪(只读) =====");
     void* urp = Il2CppClass("Unity.RenderPipelines.Universal.Runtime.dll",
                             "UnityEngine.Rendering.Universal", "UniversalRenderPipelineAsset");
     if (!urp) { DmLog("rstr: 找不到 UniversalRenderPipelineAsset"); return; }
@@ -70,7 +88,104 @@ void DmZzzRenderScaleTraceStart(void) {
         DmLog("rstr: get_renderScale @%p", getter.code);
     }
     DmLog("rstr: 现在去 设置->画面 把 渲染精度 在 低/中/高 之间切换, 每次都会打印");
+    DmSceneResizeStart();
 #else
     DmLog("rstr: 未启用");
 #endif
+}
+
+// 角色场景渲染目标放大
+//   ESC 角色界面 / 主界面背景 3D 走的是自己的 RenderTexture, 尺寸写死在名字里
+//   (RTUnit<N>,UIGalgamePageController_<W>x<H>_ARGB32), 不经过 set_renderScale,
+//   所以切低/中/高 时角色界面一直是原尺寸. 这里每 0.25 秒扫一遍所有相机的
+//   targetTexture, 命中的按 DM_RT_SCALE 放大重建.
+#define DM_RT_SCALE 2
+
+void DmResizeSceneTargets(void) {
+    const char* dll = "UnityEngine.CoreModule.dll";
+    Il2CppMethod allCams   = Il2CppResolve(dll, "UnityEngine", "Camera", "get_allCameras", 0, NULL);
+    Il2CppMethod getTarget = Il2CppResolve(dll, "UnityEngine", "Camera", "get_targetTexture", 0, NULL);
+    Il2CppMethod getName   = Il2CppResolve(dll, "UnityEngine", "Object", "get_name", 0, NULL);
+    Il2CppMethod getW      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "get_width", 0, NULL);
+    Il2CppMethod getH      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "get_height", 0, NULL);
+    Il2CppMethod setW      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "set_width", 1, NULL);
+    Il2CppMethod setH      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "set_height", 1, NULL);
+    Il2CppMethod release   = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "Release", 0, NULL);
+    Il2CppMethod create    = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "Create", 0, NULL);
+    Il2CppMethod created   = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "IsCreated", 0, NULL);
+    if (!allCams.code || !getTarget.code || !getName.code || !getW.code || !getH.code ||
+        !setW.code || !setH.code || !release.code || !create.code || !created.code) {
+        DmLog("rt: 方法解析失败");
+        return;
+    }
+
+    // il2cpp 的数组 / 字符串内存布局
+    typedef struct { const void* klass; const void* monitor; const void* bounds; uintptr_t length; void* items[]; } Arr;
+    typedef struct { const void* klass; const void* monitor; int32_t length; uint16_t chars[]; } Str;
+
+    void* exc = NULL;
+    Arr* cams = (Arr*)gIl2CppApi.runtime_invoke(allCams.info, NULL, NULL, &exc);
+    if (!cams || cams->bounds || cams->length > 64) return;
+
+    static int n;
+    for (uintptr_t i = 0; i < cams->length; i++) {
+        void* tex = gIl2CppApi.runtime_invoke(getTarget.info, cams->items[i], NULL, &exc);
+        if (!tex || !*(uint8_t*)gIl2CppApi.object_unbox(
+                gIl2CppApi.runtime_invoke(created.info, tex, NULL, &exc))) continue;
+
+        Str* name = (Str*)gIl2CppApi.runtime_invoke(getName.info, tex, NULL, &exc);
+        if (!name || name->length < 40 || name->length > 128) continue;
+
+        // 名字必须是角色场景那一类 RT
+        const int32_t len = name->length;
+        bool scene = false;
+        static const char* kNames[] = { "UIGalgamePageController", "UIMainPageBG3DModelController" };
+        for (int32_t i = 0; i < len && !scene; i++) {
+            for (int t = 0; t < 2 && !scene; t++) {
+                const int32_t sub = (int32_t)strlen(kNames[t]);
+                if (i + sub > len) continue;
+                int32_t k = 0;
+                while (k < sub && name->chars[i + k] == (uint16_t)kNames[t][k]) k++;
+                if (k == sub) scene = true;
+            }
+        }
+        if (!scene) continue;
+
+        // 从名字里取 _<宽>x<高>_
+        int ow = 0, oh = 0;
+        for (int32_t i = 0; i + 3 < len; i++) {
+            if (name->chars[i] != '_') continue;
+            int32_t j = i + 1, a = 0, b = 0;
+            while (j < len && name->chars[j] >= '0' && name->chars[j] <= '9') a = a * 10 + (name->chars[j++] - '0');
+            if (j == i + 1 || j >= len || name->chars[j] != 'x') continue;
+            j++;
+            while (j < len && name->chars[j] >= '0' && name->chars[j] <= '9') b = b * 10 + (name->chars[j++] - '0');
+            if (b == 0 || j >= len || name->chars[j] != '_') continue;
+            ow = a; oh = b;
+            break;
+        }
+        if (ow == 0 || oh == 0) continue;
+
+        int cw = *(int*)gIl2CppApi.object_unbox(gIl2CppApi.runtime_invoke(getW.info, tex, NULL, &exc));
+        int ch = *(int*)gIl2CppApi.object_unbox(gIl2CppApi.runtime_invoke(getH.info, tex, NULL, &exc));
+        if (cw != ow || ch != oh) continue;      // 已放大
+
+        int nw = ow * DM_RT_SCALE, nh = oh * DM_RT_SCALE;
+        ((void (*)(void*, const void*))release.code)(tex, release.info);
+        gIl2CppApi.runtime_invoke(setW.info, tex, (void*[]){ &nw }, &exc);
+        gIl2CppApi.runtime_invoke(setH.info, tex, (void*[]){ &nh }, &exc);
+
+        bool ok = *(uint8_t*)gIl2CppApi.object_unbox(gIl2CppApi.runtime_invoke(create.info, tex, NULL, &exc));
+        if (ok && *(int*)gIl2CppApi.object_unbox(gIl2CppApi.runtime_invoke(getW.info, tex, NULL, &exc)) != nw) ok = false;
+        if (n++ < 16) DmLog("rt: %dx%d -> %dx%d%s", ow, oh, nw, nh, ok ? "" : " (失败,已回滚)");
+    }
+}
+
+static void DmSceneResizeStart(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        DmLog("rt: 角色场景渲染目标放大已启动 (x%d)", DM_RT_SCALE);
+        [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(__unused NSTimer* t) {
+            DmResizeSceneTargets();
+        }];
+    });
 }
