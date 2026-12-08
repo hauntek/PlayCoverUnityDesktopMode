@@ -463,6 +463,9 @@ static void InstallInputSource(void) {
                     break;
                 }
                 case 10: case 11: {
+                    // UnideskInput UnityView_keyCommands 的做法: 文本输入期间不接管键盘,
+                    // 否则输入框(聊天/改名)打不进去。
+                    if (Il2CppTextInputFocused()) return ev;
                     const unsigned short kc = EvUShort(ev, @"keyCode");
                     const unsigned long flags = EvULong(ev, @"modifierFlags");
                     const BOOL cmd = (flags & kCommandHeld) != 0;
@@ -560,6 +563,7 @@ static int Install(void) {
     }
     if (hooks < 5) { DmLog("gcin: Input hooks 只装成 %d 个", hooks); return 0; }
 
+    Il2CppTextInputObserve();     // 监听 UITextField/UITextView 焦点, 供 Il2CppTextInputFocused 判定
     ResolveScreenSize();
     InstallInputSource();
     Il2CppPointerInstall(GcPointerWants, GcPointerLost, GcPointerGained);
