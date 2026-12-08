@@ -1,4 +1,4 @@
-// ZZZ PC UI: 布局开关(IsShowOnUIInner) + 键盘绑定补丁
+// ZZZ PC UI: 布局开关(IsShowOnUIInner) + 键盘按键绑定补丁
 #include "runtime.h"
 #include <dispatch/dispatch.h>
 #import <mach-o/dyld.h>
@@ -6,7 +6,7 @@
 #include <limits.h>
 #include <stdio.h>
 
-// ===================== 布局 / 键盘绑定补丁 =====================
+// ===================== 布局 / 键盘按键绑定补丁 =====================
 static void *gLayoutCtx = NULL;
 static Il2CppMethod gIsShowOnUI = { NULL, NULL };
 
@@ -87,7 +87,7 @@ static int PatchIsShowOnUIInner(void) {
     return 1;
 }
 
-// 2) 键盘绑定设置
+// 2) 键盘按键绑定设置
 static const uint32_t kKbSig[8] = {
     0x71000e9f, 0x540000ec, 0x51000a88, 0x7100091f,
     0x54000182, 0x7100227f, 0x54000181, 0x14000018,
@@ -100,17 +100,17 @@ static int PatchKeyboardBinding(void) {
     }
     if (!path[0]) { DmLog("ui: 找不到 UnityFramework 路径"); return 0; }
     int64_t off = Il2CppSearchBytesInFile(path, kKbSig, sizeof kKbSig);
-    if (off < 0) { DmLog("ui: 键盘绑定特征码未命中"); return 0; }
+    if (off < 0) { DmLog("ui: 键盘按键绑定特征码未命中"); return 0; }
     Il2CppImage fw;
     if (!Il2CppFindUnityFramework(&fw)) return 0;
-    // 与 ZenlessDesktopMode 一致: 改 +0x18 的 b.ne -> 无条件 b (0xcbf74c8)
+    // 改 +0x18 的 b.ne -> 无条件 b (0xcbf74c8)
     uintptr_t at = fw.textLo + (uintptr_t)off + 0x18;
     if (!Il2CppInText(&fw, at, 4)) { DmLog("ui: 特征码偏移超出 __TEXT"); return 0; }
     uint32_t orig = Il2CppInstr(at);
     if (orig == 0x1400000Cu) return 1;                      // 已打过
-    if (orig != 0x54000181u) { DmLog("ui: 键盘绑定指令不匹配 %08x", orig); return 0; }
+    if (orig != 0x54000181u) { DmLog("ui: 键盘按键绑定指令不匹配 %08x", orig); return 0; }
     if (!Il2CppWriteInstr((void*)at, 0x1400000Cu)) { DmError("ui: 写 %p 失败", (void*)at); return 0; }
-    DmLog("ui: 键盘绑定 %p: %08x -> 1400000c (b.ne -> b)", (void*)at, orig);
+    DmLog("ui: 键盘按键绑定 %p: %08x -> 1400000c (b.ne -> b)", (void*)at, orig);
     return 1;
 }
 
