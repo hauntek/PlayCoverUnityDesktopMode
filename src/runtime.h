@@ -33,12 +33,9 @@ void DmGcInputStart(void);   // 原神键鼠/滚轮输入
 
 // ---- ZZZ ----
 void DmZzzEntry(void);
-void DmZzzUiStart(void);
-void DmZzzInputStart(void);
-void DmZzzRenderScaleTraceStart(void);
-void DmZzzRenderControlsStart(void);
-bool DmZzzRenderQualityAvailable(void);
-bool DmZzzSetRenderQuality(bool enabled, void* asset, float baseline);   // renderScale 倍率改写(hook set_renderScale)
+void DmZzzUiStart(void);     // 绝区零 PC UI
+void DmZzzInputStart(void);   // 绝区零键鼠/滚轮输入
+void DmZzzRenderScaleTraceStart(void);   // renderScale 倍率改写(hook set_renderScale)
 
 // ---- UnityView swizzling / 窗口焦点 ----
 void DmInstallSwizzles(void);
