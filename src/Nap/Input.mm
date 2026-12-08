@@ -11,7 +11,6 @@
 #include <math.h>
 
 // ===================== Keyboard.mm =====================
-// 键盘: 与 ZenlessDesktopMode-main/Sources/PlayCoverHost.mm 的 keyboardEvent: 一致
 //   scancode -> MacKeys[128] -> SetKey 去重 -> SendGameKey
 //   SendGameKey 走引擎原生入口 UnityFramework+0x14767754 (keyEvent(key,pressed))
 #import <Foundation/Foundation.h>
@@ -400,7 +399,7 @@ static void QueueMouse(void) {
     }
     memcpy((uint8_t*)ev + 0x18, &sPosX, 4);
     memcpy((uint8_t*)ev + 0x1C, &sPosY, 4);
-    float dyInv = sDy;    // 方向: 与 ZenlessDesktopMode 的 NSEvent 处理一致
+    float dyInv = sDy;
     memcpy((uint8_t*)ev + 0x20, &sDx, 4);
     memcpy((uint8_t*)ev + 0x24, &dyInv, 4);
     memcpy((uint8_t*)ev + 0x28, &sScrollX, 4);
@@ -482,7 +481,7 @@ extern "C" void DmOnNSEvent(double dx, double dy) {
         DmLog("isys: NSEvent 缩放 screen=%dx%d view=%.0fx%.0f -> %.3f/%.3f", sw, sh, vw, vh, (double)sx, (double)sy);
     }
     sDx += (float)dx * sx;
-    sDy -= (float)dy * sy;      // 与 ZenlessDesktopMode 一致: dy 相减
+    sDy -= (float)dy * sy;
     sDirty = 1;
 }
 
