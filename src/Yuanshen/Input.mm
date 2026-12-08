@@ -139,6 +139,13 @@ static void WriteKeyState(int key, bool pressed) {
     else         { cur[word] &= ~bit; if (was && up) up[word] |= bit; }
 }
 
+static void GcSetMouseScrollDelta(float x, float y) {
+    if (!gState) return;
+    float *sd = (float *)((uint8_t *)gState + 0xC8);
+    sd[0] = x;
+    sd[1] = y;
+}
+
 static void SendKey(int code, bool down) {
     if (code < 0 || code >= 512) return;
     gHeld[code] = down ? 1 : 0;
@@ -439,8 +446,11 @@ static void InstallInputSource(void) {
                     break;
                 }
                 case 22: {
-                    gScrollX += (float)EvDouble(ev, @"scrollingDeltaX");
-                    gScrollY += (float)EvDouble(ev, @"scrollingDeltaY");
+                    const float sdx = (float)EvDouble(ev, @"scrollingDeltaX");
+                    const float sdy = (float)EvDouble(ev, @"scrollingDeltaY");
+                    GcSetMouseScrollDelta(sdx, sdy);
+                    gScrollX = sdx;
+                    gScrollY = sdy;
                     break;
                 }
                 case 5: case 6: case 7: {
@@ -553,7 +563,6 @@ static int Install(void) {
     hooks += Hook(input, "GetAxis", 1, (void *)(uintptr_t)AxisValue);
     hooks += Hook(input, "GetAxisRaw", 1, (void *)(uintptr_t)AxisValue);
     hooks += Hook(input, "INTERNAL_get_mousePosition", 1, (void *)(uintptr_t)MousePosRef);
-    hooks += Hook(input, "INTERNAL_get_mouseScrollDelta", 1, (void *)(uintptr_t)MouseScrollRef);
     hooks += Hook(input, "get_mousePresent", 0, (void *)(uintptr_t)MousePresent);
 
     // 原神引擎静态链接进主程序, Cursor 方法没有 icall 槽位, 通用层会自动退回代码页跳板。
@@ -561,7 +570,7 @@ static int Install(void) {
         DmError("gcin: Cursor 状态层安装失败");
         return 0;
     }
-    if (hooks < 5) { DmLog("gcin: Input hooks 只装成 %d 个", hooks); return 0; }
+    if (hooks < 4) { DmLog("gcin: Input hooks 只装成 %d 个", hooks); return 0; }
 
     Il2CppTextInputObserve();     // 监听 UITextField/UITextView 焦点, 供 Il2CppTextInputFocused 判定
     ResolveScreenSize();
