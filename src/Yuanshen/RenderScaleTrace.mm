@@ -26,6 +26,7 @@
 #include "runtime.h"
 
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
 #include <mach/vm_prot.h>
@@ -192,15 +193,43 @@ static void GcRsRefresh(void) {
     if (!GcRsIsWorldCamera(GcRsMainCamera())) return;
 }
 
-void DmGcRenderScaleStart(int screenWidth, int screenHeight) {
+// 取屏幕原生像素尺寸. 优先用游戏自己报告的 UnityEngine.Screen,
+// 拿不到时退回 UIScreen 的 bounds × scale.
+static void GcRsResolveScreen(void) {
+    gGcRsScreenW = gGcRsScreenH = 0;
+    void *screen = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Screen");
+    if (screen) {
+        Il2CppMethod getW = { NULL, NULL }, getH = { NULL, NULL };
+        if (Il2CppFindMethod(screen, "get_width", 0, NULL, &getW) && getW.info) {
+            void *exception = NULL;
+            void *boxed = gIl2CppApi.runtime_invoke(getW.info, NULL, NULL, &exception);
+            if (boxed && !exception && gIl2CppApi.object_unbox)
+                gGcRsScreenW = *(int *)gIl2CppApi.object_unbox(boxed);
+        }
+        if (Il2CppFindMethod(screen, "get_height", 0, NULL, &getH) && getH.info) {
+            void *exception = NULL;
+            void *boxed = gIl2CppApi.runtime_invoke(getH.info, NULL, NULL, &exception);
+            if (boxed && !exception && gIl2CppApi.object_unbox)
+                gGcRsScreenH = *(int *)gIl2CppApi.object_unbox(boxed);
+        }
+    }
+    if (gGcRsScreenW <= 0 || gGcRsScreenH <= 0) {
+        const CGRect bounds = [UIScreen mainScreen].bounds;
+        const CGFloat scale = [UIScreen mainScreen].scale;
+        gGcRsScreenW = (int)(bounds.size.width * scale);
+        gGcRsScreenH = (int)(bounds.size.height * scale);
+    }
+}
+
+void DmGcRenderScaleStart(void) {
     static bool started;
     if (started) return;
     started = true;
 
-    gGcRsScreenW = screenWidth;
-    gGcRsScreenH = screenHeight;
+    GcRsResolveScreen();
 
-    // 按 类名 + 方法名 解析目标, 游戏更新后地址平移也能找到. UpdateInnerTarget 无参数, 所以最后一个是 0.
+    // 按 类名 + 方法名 解析目标, 游戏更新后地址平移也能找到.
+    // UpdateInnerTarget 无参数, 所以最后一个是 0.
     Il2CppMethod method = Il2CppResolve("Assembly-CSharp-firstpass.dll",
                                         "UnityEngine.Rendering.PostProcessing",
                                         "PostProcessLayer", "UpdateInnerTarget", 0);
