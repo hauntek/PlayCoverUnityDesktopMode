@@ -3,6 +3,11 @@
 本目录只放原神（`com.miHoYo.Yuanshen`）相关实现。共享的 il2cpp 基础层在
 `src/Core/`，两个游戏共用的指针锁定在 `src/Core/il2cpp_Core.mm`，本目录不重复实现。
 
+![原神桌面模式：PC UI、键位提示与高分辨率渲染](../../img/Yuanshen.png)
+
+> 在 `M2 Max` 上以 3840×2160 渲染、60 FPS 运行；左下角 `Enter`、右下角 `E` / `Q` 键位提示说明
+> PC 布局已生效。
+
 ## 1. 文件职责
 
 | 文件 | 作用 |
