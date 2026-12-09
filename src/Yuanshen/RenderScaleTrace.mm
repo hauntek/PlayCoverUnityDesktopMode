@@ -2,37 +2,42 @@
 //
 // 目标: 让 3D 场景按更高的内部分辨率渲染, 不受游戏"渲染精度"档位(极低~极高)限制.
 //
-// 机制 (由反汇编 0x1002d4be8 确认):
+// 拦截点 (按名字定位, 不依赖硬编码地址):
 //
-//   CameraRebuild (Assembly-CSharp.dll | CNIOMGKAIJM | OJIFNBMGEAE)
-//     └─ 0x1002d4be8(camera, w1, w2, w3, w4)
-//          ├─ stp w21, w20, [x19, #0x94]   ; +0x94/+0x98 = 渲染宽/高 (主)
-//          ├─ stp w21, w20, [x19, #0x9c]   ; +0x9c/+0xa0 = 渲染宽/高 (副)
-//          ├─ str w8,      [x19, #0x88]    ; +0x88 = 缩放比例, 游戏每次都设 1.0
-//          └─ bl 0x1002d69d8               ; ★ 最后调用 CameraTargets(targets)
+//   Assembly-CSharp-firstpass.dll | UnityEngine.Rendering.PostProcessing
+//     └─ PostProcessLayer.UpdateInnerTarget()
+//          读 [this+0x160] flag / [this+0x168] innerResolutionScale
+//          读 [this+0x94] [this+0x98]   m_InnerResWidth / m_InnerResHeight
+//          读 [this+0x9c] [this+0xa0]   m_InnerResSecondWidth / m_InnerResSecondHeight
+//          写 [this+0x298] = 1           标记 InnerTarget 需要重建
 //
-//   游戏每次重建渲染目标都会走到 CameraTargets, 且 x19 就是它收到的 targets
-//   对象. 因此直接在 CameraTargets 里把这几个字段按同样倍率放大即可.
+//   该类同时暴露 get/set_innerResolutionScale、SetInnerResolution 等方法,
+//   说明这些字段正是后处理层内部渲染目标的尺寸来源.
+//   每帧改写成"屏幕尺寸 x 档位比例"即可固定渲染精度.
 //
-// 本实现不依赖任何 SceneWidth/SceneHeight 全局变量, 也不调用 CameraRebuild:
-// 目标尺寸直接取自 targets 自身当前的宽高 (例如 2292x1288 x 1.67 = 3827x2150),
-// 所以游戏切换渲染精度档位后, 新尺寸同样会被放大.
+// 档位映射 (屏幕 3840x2160 时):
+//   极低 1382x776  -> 1920x1080 (50%)    低 1536x864  -> 2560x1440 (66.7%)
+//   中   1966x1106 -> 3200x1800 (83.3%)  高 2292x1288 -> 3840x2160 (100%)
 //
-// 地址取自 GenshinPadMode/Profiles/Layouts.json 的 mainland-arm64-1 配置
-// (国服 7.2.0 / build 1257), 是镜像内绝对 vmaddr, 使用时需加 slide.
+// 定位方式: Il2CppResolve(dll, ns, class, method, 0) + Il2CppFollowBranches.
+// 游戏换版本导致地址平移时仍然可用; 早期版本用过的固定地址 0x1002d69d8
+// (镜像偏移 0x2d69d8) 实测与按名字解析出的地址完全一致.
 
 #include "runtime.h"
 
 #import <Foundation/Foundation.h>
 #include <mach-o/dyld.h>
+#include <mach/mach.h>
+#include <mach/vm_prot.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
 
 extern "C" int DobbyHook(void *address, void *replacement, void **origin);
 
-// ---- 布局地址 (国服 7.2.0 build 1257) ----
-#define GC_CAM_TARGETS  0x1002d69d8     // CameraTargets(targets)
+// 拦截目标: Assembly-CSharp-firstpass.dll 里的
+// UnityEngine.Rendering.PostProcessing.PostProcessLayer.UpdateInnerTarget().
+// 它每帧重算 InnerTarget 尺寸, 并在尺寸变化时标记重建 (写 +0x298 = 1).
 
 // 渲染精度档位 -> 相对屏幕尺寸的比例 (百分比, 100 = 1.0x 屏幕).
 // 档位由 targets 当前宽高占屏幕宽高的比例判定, 对应游戏四档:
@@ -116,6 +121,24 @@ static int GcRsTierScale(int width) {
     return GC_SCALE_HIGH;
 }
 
+// ===== 临时探测: 在数据段里找 MethodInfo, 反查 CameraTargets 的类名 =====
+// il2cpp MethodInfo 布局 (2017.4 il2cpp-class-internals.h):
+//   +0x00 methodPointer   +0x08 invoker_method   +0x10 name (const char*)
+//   +0x18 declaring_type (Il2CppClass*)
+// 在可写数据段里搜 methodPointer == 目标地址的 8 字节, 命中处即 MethodInfo 起点.
+static const char *GcRsClassName(void *klass, char *buf, size_t cap) {
+    if (!klass) { snprintf(buf, cap, "?"); return buf; }
+    // Il2CppClass.name 在 2017.4 是第 2 个字段 (+0x10 之前有个 image/name 顺序差异),
+    // 这里用 il2cpp_class_get_name 语义的替代: 直接读 +0x10 的 char*
+    const char *nm = *(const char *const *)((const uint8_t *)klass + 0x10);
+    if (nm && (uintptr_t)nm > 0x1000) {
+        snprintf(buf, cap, "%s", nm);
+        return buf;
+    }
+    snprintf(buf, cap, "?");
+    return buf;
+}
+
 // ---------------------------------------------------------------- CameraTargets 拦截
 // 反汇编 0x1002d4be8 (CameraRebuild 内部的核心函数) 证实:
 //   x19 是相机的渲染目标描述对象, 不是 Camera 本身:
@@ -149,12 +172,10 @@ static void GcRsCameraTargetsHook(void *a0, void *a1, void *a2, void *a3) {
             *width2  = targetW;
             *height2 = targetH;
             *scale = 1.0f;
-            if (gGcRsTargetsCalls++ < 8)
+            if (gGcRsTargetsCalls++ < 8) {
                 DmLog("scale: CameraTargets %dx%d -> %dx%d (屏幕 x%.3f)",
                       oldW, oldH, targetW, targetH, percent / 100.0);
-        } else if (gGcRsTargetsCalls < 8) {
-            gGcRsTargetsCalls++;
-            DmLog("scale: CameraTargets 跳过 %dx%d (太小)", oldW, oldH);
+            }
         }
     }
     if (gGcRsCameraTargetsOrig)
@@ -179,11 +200,20 @@ void DmGcRenderScaleStart(int screenWidth, int screenHeight) {
     gGcRsScreenW = screenWidth;
     gGcRsScreenH = screenHeight;
 
-    void *address = (void *)(GC_CAM_TARGETS + GcRsSlide());
-    if (DobbyHook(address, (void *)GcRsCameraTargetsHook, (void **)&gGcRsCameraTargetsOrig) == 0)
-        DmLog("scale: CameraTargets 已 hook %p", address);
-    else
-        DmLog("scale: CameraTargets hook 失败 %p", address);
+    // 按 类名 + 方法名 解析目标, 游戏更新后地址平移也能找到. UpdateInnerTarget 无参数, 所以最后一个是 0.
+    Il2CppMethod method = Il2CppResolve("Assembly-CSharp-firstpass.dll",
+                                        "UnityEngine.Rendering.PostProcessing",
+                                        "PostProcessLayer", "UpdateInnerTarget", 0);
+    if (!method.info || !method.code) {
+        DmLog("scale: 未找到 PostProcessLayer.UpdateInnerTarget");
+    } else {
+        void *address = (void *)Il2CppFollowBranches((uintptr_t)method.code);
+        if (DobbyHook(address, (void *)GcRsCameraTargetsHook, (void **)&gGcRsCameraTargetsOrig) == 0)
+            DmLog("scale: PostProcessLayer.UpdateInnerTarget 已 hook %p (镜像偏移 0x%lx)",
+                  address, (unsigned long)((uintptr_t)address - GcRsSlide() - 0x100000000ULL));
+        else
+            DmLog("scale: PostProcessLayer.UpdateInnerTarget hook 失败 %p", address);
+    }
 
     [NSTimer scheduledTimerWithTimeInterval:GC_APPLY_INTERVAL repeats:YES block:^(__unused NSTimer *timer) {
         GcRsRefresh();
