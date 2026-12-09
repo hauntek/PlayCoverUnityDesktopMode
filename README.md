@@ -41,8 +41,8 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 
 | 功能 | 实现 |
 |---|---|
-| PC UI + 键位提示 | `MoleMole.Miscs.GetApplicationPlatform` 改成返回 `WindowsPlayer(2)` |
-| 高清模式 | `UnityEngine.Application.get_platform` 改成返回 `WindowsPlayer(2)` |
+| PC UI + 键位提示 | `GetApplicationPlatform`和`get_platform` 改成返回 `WindowsPlayer(2)` |
+| 高清模式 | hook `UpdateInnerTarget`，把游戏传入的分辨率改写（极低/低/中/高/极高 → 1920x1080 / 2560×1440 / 3200×1800 / 3840×2160） 
 | 键盘 | NSEvent sendEvent → `kMacKeys` → `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图；按下/抬起成对吞放，避免卡键 |
 | 鼠标视角 | NSEvent delta × `Screen/view` 比例 → `Input.GetAxis("MouseAxis1/2")` |
 | 鼠标位置 | `INTERNAL_get_mousePosition` 返回窗口内容区换算后的渲染坐标；指针移出窗口时钳制到边缘（不跳到中心） |
