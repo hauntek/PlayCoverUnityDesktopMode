@@ -228,8 +228,7 @@ void DmGcRenderScaleStart(void) {
 
     GcRsResolveScreen();
 
-    // 按 类名 + 方法名 解析目标, 游戏更新后地址平移也能找到.
-    // UpdateInnerTarget 无参数, 所以最后一个是 0.
+    // 按 类名 + 方法名 解析目标, 游戏更新后地址平移也能找到. UpdateInnerTarget 无参数, 所以最后一个是 0.
     Il2CppMethod method = Il2CppResolve("Assembly-CSharp-firstpass.dll",
                                         "UnityEngine.Rendering.PostProcessing",
                                         "PostProcessLayer", "UpdateInnerTarget", 0);
