@@ -30,7 +30,7 @@ bool DmMouseBridgeInit(void);
 void DmGcEntry(void);
 void DmGcUiStart(void);     // 原神 PC UI
 void DmGcInputStart(void);   // 原神键鼠/滚轮输入
-void DmGcRenderScaleStart(int screenWidth, int screenHeight);   // CameraTargets 倍率改写(hook CameraTargets)
+void DmGcRenderScaleStart();   // CameraTargets 倍率改写(hook CameraTargets)
 
 // ---- ZZZ ----
 void DmZzzEntry(void);
