@@ -965,7 +965,7 @@ int Il2CppFindMethod(void* klass, const char* name, int paramCount, const char* 
     const void* m;
     while ((m = gIl2CppApi.class_get_methods(klass, &iter))) {
         if (strcmp(gIl2CppApi.method_get_name(m), name) != 0) continue;
-        if ((int)gIl2CppApi.method_get_param_count(m) != paramCount) continue;
+        if (paramCount >= 0 && (int)gIl2CppApi.method_get_param_count(m) != paramCount) continue;
         int ok = 1;
         for (int i = 0; i < paramCount && ok; i++) {
             if (!paramTypes || !paramTypes[i]) continue;   // 未指定类型名: 只按个数匹配
