@@ -8,6 +8,14 @@
 在 **原神 6.7.0 ~ 7.2.0** 和 **绝区零 2.8.0 ~ 3.4.0** 上测试，PC UI、键鼠、鼠标视角、滚轮、指针锁定、
 窗口切回游戏等功能全部正常。
 
+## 截图
+
+两款游戏在 macOS 上运行的 PC 版界面（`M2 Max`，3840×2160 渲染，60 FPS）：
+
+| 原神 | 绝区零 |
+|---|---|
+| ![原神桌面模式：PC UI 与键位提示](img/Yuanshen.png) | ![绝区零桌面模式：PC UI 与键位提示](img/Nap.png) |
+
 ## 游戏内使用（PlayCover 4.0.0+）
 
 实际使用时不要手动塞进 app，直接用 **PlayCover 4.0.0 或更高版本** 的自定义 dylib 注入：
@@ -26,6 +34,9 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 
 ## 支持的游戏与功能
 
+两款游戏共用 `src/Core/` 的 il2cpp 基础层，各自只保留游戏相关的 PC UI 补丁与输入接管。
+下表是各自的功能与实现方式；每节末尾的可折叠块是对应截图。
+
 ### 原神 6.7.0 ~ 7.2.0
 
 | 功能 | 实现 |
@@ -40,6 +51,13 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 | 其它 | Rewired 5 个平台开关关闭、F1–F12/小键盘/修饰键、失焦释放、回焦恢复；只接管游戏窗口的事件（其他窗口放行给 AppKit）；点击内容区补 `activate + makeKeyWindow`；键盘状态只在 app 退到后台时兜底清理 |
 
 详细实现见 [src/Yuanshen/README.md](src/Yuanshen/README.md)。
+
+<details>
+<summary>查看原神截图</summary>
+
+![原神桌面模式：PC UI、键位提示与高分辨率渲染](img/Yuanshen.png)
+
+</details>
 
 ### 绝区零 2.8.0 ~ 3.4.0
 
@@ -57,12 +75,22 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 
 详细实现见 [src/Nap/README.md](src/Nap/README.md)。
 
+<details>
+<summary>查看绝区零截图</summary>
+
+![绝区零桌面模式：PC UI、键位提示与 2× 渲染分辨率](img/Nap.png)
+
+</details>
+
 ## 目录结构
 
 ```text
 UnityDesktopModeSkeleton/
 ├── README.md
 ├── build.sh
+├── img/
+│   ├── Yuanshen.png           # 原神运行截图
+│   └── Nap.png                # 绝区零运行截图
 └── src/
     ├── runtime.h              # 公共声明/日志
     ├── runtime.mm             # 共享入口：日志、il2cpp 初始化、bundle 分派
