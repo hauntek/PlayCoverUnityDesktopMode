@@ -286,10 +286,43 @@ static void *Invoke(Il2CppMethod *m, void *obj, void **args) {
     return r;
 }
 
+// InputSystem 是否已初始化.
+// 判据: InputSystem.devices —— 已注册设备集合.
+//   子系统未建立 -> null; 建立后即使没有设备也是空集合(非 null).
+// 只在确认就绪后才放行 AddDevice: 该函数内部会访问未初始化的静态管理器并崩溃.
+static Il2CppMethod gProbeDevices;
+static int            gProbeTried;
+static int            gSystemReady;
+
+static int InputSystemReady(void) {
+    if (gSystemReady) return 1;
+
+    if (!gProbeTried) {
+        gProbeTried = 1;
+        void *cls = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem", "InputSystem");
+        if (!cls) cls = Il2CppClass("UnityEngine.InputSystem.dll", "UnityEngine.InputSystem", "InputSystem");
+        if (cls) Il2CppFindMethod(cls, "get_devices", 0, NULL, &gProbeDevices);
+        if (!gProbeDevices.info) {
+            DmLog("isys: InputSystem.devices 不可用, 跳过就绪检查");
+            gSystemReady = 1;   // 退化: 不阻塞
+            return 1;
+        }
+    }
+
+    void *exc = NULL;
+    void *devices = gIl2CppApi.runtime_invoke(gProbeDevices.info, NULL, NULL, &exc);
+    if (!devices || exc) return 0;      // 子系统未建立
+
+    gSystemReady = 1;
+    DmLog("isys: InputSystem 已就绪");
+    return 1;
+}
+
 static void EnsureKeyboard(void) {
     if (gKbDev) return;
     if (!gResolved) return;
     if (gKbTries >= 20) return;          // 与鼠标一样限次, 避免每帧刷
+    if (!InputSystemReady()) return;     // ← 同上
     gKbTries++;
     void *a = gIl2CppApi.string_new("Keyboard");
     void *b = gIl2CppApi.string_new("NapDesktopKeyboard");
@@ -323,6 +356,7 @@ static void Resolve(void) {
 
 static void CreateDevice(void) {
     if (gMouseDev || !gResolved || gTries > 20) return;
+    if (!InputSystemReady()) return;    // ← InputSystem 未初始化, 不调 AddDevice
     gTries++;
     void *a3[3] = { gIl2CppApi.string_new("Mouse"), gIl2CppApi.string_new("NapDesktopMouse"), gIl2CppApi.string_new("") };
     void *dev = Invoke(&gAdd3, NULL, a3);
