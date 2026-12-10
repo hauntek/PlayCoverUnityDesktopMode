@@ -260,7 +260,7 @@ static Il2CppMethod gAdd3, gFrom, gQueue;
 static float sPosX, sPosY, sDx, sDy, sScrollX, sScrollY;
 static uint16_t sButtons, sClickCount;
 static volatile int sDirty;
-static int gResolved, gTries;
+static int gResolved, gTries, gKbTries;
 
 // 引擎自己的输入时间(InputSystem.currentTime). 用它作为 StateEvent 的时间戳,
 // 事件才会落在当前帧; 用 CACurrentMediaTime() 会和引擎时钟不同基准, 事件被判成历史。
@@ -288,12 +288,22 @@ static void *Invoke(Il2CppMethod *m, void *obj, void **args) {
 
 static void EnsureKeyboard(void) {
     if (gKbDev) return;
+    if (!gResolved) return;
+    if (gKbTries >= 20) return;          // 与鼠标一样限次, 避免每帧刷
+    gKbTries++;
     void *a = gIl2CppApi.string_new("Keyboard");
     void *b = gIl2CppApi.string_new("NapDesktopKeyboard");
     void *c = gIl2CppApi.string_new("");
     void *args[3] = { a, b, c };
     void *kb = Invoke(&gAdd3, NULL, args);
-    if (!kb) return;
+    if (!kb) {
+        if (gKbTries % 5 == 0) DmLog("isys: AddDevice Keyboard 第 %d 次为空", gKbTries);
+        return;
+    }
+    void *k = gIl2CppApi.object_get_class(kb);
+    char *tn = k ? gIl2CppApi.type_get_name(gIl2CppApi.class_get_type(k)) : NULL;
+    DmLog("isys: AddDevice Keyboard -> %p type=%s", kb, tn ? tn : "?");
+    if (!tn || !strstr(tn, "Keyboard")) return;
     gKbDev = kb;
     DmLog("isys: 虚拟键盘就绪 %p", kb);
 }
