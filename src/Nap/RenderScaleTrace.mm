@@ -128,14 +128,39 @@ void DmResizeSceneTargets(void) {
     Arr* cams = (Arr*)gIl2CppApi.runtime_invoke(allCams.info, NULL, NULL, &exc);
     if (!cams || cams->bounds || cams->length > 64) return;
 
-    static int n;
     for (uintptr_t i = 0; i < cams->length; i++) {
-        void* tex = gIl2CppApi.runtime_invoke(getTarget.info, cams->items[i], NULL, &exc);
+        void* cam = cams->items[i];
+        void* tex = gIl2CppApi.runtime_invoke(getTarget.info, cam, NULL, &exc);
         if (!tex || !*(uint8_t*)gIl2CppApi.object_unbox(
                 gIl2CppApi.runtime_invoke(created.info, tex, NULL, &exc))) continue;
 
         Str* name = (Str*)gIl2CppApi.runtime_invoke(getName.info, tex, NULL, &exc);
         if (!name || name->length < 40 || name->length > 128) continue;
+
+        // 把 RT 名字转成 ASCII, 供日志使用 (UTF-16 -> char)
+        char rtName[129];
+        {
+            const int32_t n2 = name->length > 128 ? 128 : name->length;
+            int o = 0;
+            for (int32_t k = 0; k < n2; k++) {
+                const uint16_t c = name->chars[k];
+                rtName[o++] = (c >= 0x20 && c < 0x7F) ? (char)c : '?';
+            }
+            rtName[o] = 0;
+        }
+        // 相机名, 用来区分是哪个相机的渲染目标
+        char camName[65] = "?";
+        {
+            Str* cn = (Str*)gIl2CppApi.runtime_invoke(getName.info, cam, NULL, &exc);
+            if (cn && cn->length > 0 && cn->length < 64) {
+                int o = 0;
+                for (int32_t k = 0; k < cn->length; k++) {
+                    const uint16_t c = cn->chars[k];
+                    camName[o++] = (c >= 0x20 && c < 0x7F) ? (char)c : '?';
+                }
+                camName[o] = 0;
+            }
+        }
 
         // 只认 RTUnit 开头的渲染目标
         const int32_t len = name->length;
@@ -171,7 +196,8 @@ void DmResizeSceneTargets(void) {
 
         bool ok = *(uint8_t*)gIl2CppApi.object_unbox(gIl2CppApi.runtime_invoke(create.info, tex, NULL, &exc));
         if (ok && *(int*)gIl2CppApi.object_unbox(gIl2CppApi.runtime_invoke(getW.info, tex, NULL, &exc)) != nw) ok = false;
-        if (n++ < 16) DmLog("rt: %dx%d -> %dx%d%s", ow, oh, nw, nh, ok ? "" : " (失败,已回滚)");
+        DmLog("rt: [%s] %s  %dx%d -> %dx%d%s", camName, rtName, ow, oh, nw, nh,
+              ok ? "" : " (失败,已回滚)");
     }
 }
 
