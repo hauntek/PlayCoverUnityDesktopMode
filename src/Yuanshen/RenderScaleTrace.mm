@@ -42,19 +42,22 @@ extern "C" int DobbyHook(void *address, void *replacement, void **origin);
 
 // 渲染精度档位 -> 相对屏幕尺寸的比例 (百分比, 100 = 1.0x 屏幕).
 // 档位由 targets 当前宽高占屏幕宽高的比例判定, 对应游戏四档:
-//   极低 1382x776  (屏 3840x2160 的 0.360)  -> 0.500 x 屏幕 = 1920x1080
-//   低   1536x864  (0.400)                  -> 0.667 x 屏幕 = 2560x1440
-//   中   1966x1106 (0.512)                  -> 0.833 x 屏幕 = 3200x1800
-//   高   2292x1288 (0.597)                  -> 1.000 x 屏幕 = 3840x2160
-// 判定阈值取相邻档位的中间值, 与其历史倍率无关.
-#define GC_TIER_VERY_LOW_PCT   360
-#define GC_TIER_LOW_PCT        400
-#define GC_TIER_MEDIUM_PCT     512
+//   极低 1382x776  -> 0.500 x 屏幕
+//   低   1536x864  -> 0.667 x 屏幕
+//   中   1966x1106 -> 0.833 x 屏幕
+//   高   2292x1288 -> 1.000 x 屏幕
+// 判定按渲染宽度的绝对值 (不除以屏幕宽度), 阈值取相邻档位的中间值.
+// 各档位的实际渲染宽度 (与屏幕无关的绝对值).
+#define GC_TIER_VERY_LOW_PX    1382
+#define GC_TIER_LOW_PX         1536
+#define GC_TIER_MEDIUM_PX      1966
+#define GC_TIER_HIGH_PX        2292
 
-#define GC_SCALE_VERY_LOW      50       // 屏幕 x 0.500
+// 以千分比表示, 便于精确表达 66.7% / 83.3%.
+#define GC_SCALE_VERY_LOW      500      // 屏幕 x 0.500
 #define GC_SCALE_LOW           667      // 屏幕 x 0.667
 #define GC_SCALE_MEDIUM        833      // 屏幕 x 0.833
-#define GC_SCALE_HIGH          100      // 屏幕 x 1.000
+#define GC_SCALE_HIGH          1000     // 屏幕 x 1.000
 
 // 应用间隔: GenshinPadMode 的刷新周期是 0.35s, 这里沿用相近值.
 #define GC_APPLY_INTERVAL 0.35
@@ -112,13 +115,14 @@ static void *GcRsMainCamera(void) {
     return gIl2CppApi.runtime_invoke(getMain.info, NULL, NULL, &exception);
 }
 
-// 按 targets 当前宽度占屏幕宽度的比例判定渲染精度档位, 返回对应的屏幕缩放百分比.
+// 按 targets 当前宽度判定渲染精度档位, 返回对应的屏幕缩放百分比.
+// 判据用绝对像素宽度: 游戏四档在任何屏幕上都不改变自己的渲染分辨率,
+// 若除以屏幕宽度, 同档设置在大屏上会被误判成更低档 (5K 屏上高=2292 会被算成 44.8%)。
 static int GcRsTierScale(int width) {
-    const int ratio = width * 1000 / gGcRsScreenW;   // 千分比
-    // 相邻档位 (360 / 400 / 512 / 597) 之间的中点作为阈值
-    if (ratio < (GC_TIER_VERY_LOW_PCT + GC_TIER_LOW_PCT) / 2)    return GC_SCALE_VERY_LOW;
-    if (ratio < (GC_TIER_LOW_PCT + GC_TIER_MEDIUM_PCT) / 2)      return GC_SCALE_LOW;
-    if (ratio < (GC_TIER_MEDIUM_PCT + 597) / 2)                  return GC_SCALE_MEDIUM;
+    // 相邻档位 (1382 / 1536 / 1966 / 2292) 之间的中点作为阈值
+    if (width < (GC_TIER_VERY_LOW_PX + GC_TIER_LOW_PX) / 2)    return GC_SCALE_VERY_LOW;
+    if (width < (GC_TIER_LOW_PX + GC_TIER_MEDIUM_PX) / 2)      return GC_SCALE_LOW;
+    if (width < (GC_TIER_MEDIUM_PX + GC_TIER_HIGH_PX) / 2)     return GC_SCALE_MEDIUM;
     return GC_SCALE_HIGH;
 }
 
@@ -165,9 +169,9 @@ static void GcRsCameraTargetsHook(void *a0, void *a1, void *a2, void *a3) {
         // 只处理主渲染目标 (小尺寸的阴影/反射不动)
         if (oldW >= 256 && oldH >= 128 && oldW * oldH >= 100000 &&
             gGcRsScreenW > 0 && gGcRsScreenH > 0) {
-            const int percent = GcRsTierScale(oldW);
-            const int targetW = gGcRsScreenW * percent / 100;
-            const int targetH = gGcRsScreenH * percent / 100;
+            const int permille = GcRsTierScale(oldW);      // 千分比
+            const int targetW = (int)((int64_t)gGcRsScreenW * permille / 1000);
+            const int targetH = (int)((int64_t)gGcRsScreenH * permille / 1000);
             *width   = targetW;
             *height  = targetH;
             *width2  = targetW;
@@ -175,7 +179,7 @@ static void GcRsCameraTargetsHook(void *a0, void *a1, void *a2, void *a3) {
             *scale = 1.0f;
             if (gGcRsTargetsCalls++ < 8) {
                 DmLog("scale: CameraTargets %dx%d -> %dx%d (屏幕 x%.3f)",
-                      oldW, oldH, targetW, targetH, percent / 100.0);
+                      oldW, oldH, targetW, targetH, permille / 1000.0);
             }
         }
     }
@@ -246,7 +250,7 @@ void DmGcRenderScaleStart(void) {
     [NSTimer scheduledTimerWithTimeInterval:GC_APPLY_INTERVAL repeats:YES block:^(__unused NSTimer *timer) {
         GcRsRefresh();
     }];
-    DmLog("scale: 屏幕 %dx%d, 档位映射 极低%.0f%% 低%.0f%% 中%.0f%% 高%.0f%%",
-          gGcRsScreenW, gGcRsScreenH, GC_SCALE_VERY_LOW / 1.0, GC_SCALE_LOW / 1.0,
-          GC_SCALE_MEDIUM / 1.0, GC_SCALE_HIGH / 1.0);
+    DmLog("scale: 屏幕 %dx%d, 档位映射 极低%.1f%% 低%.1f%% 中%.1f%% 高%.1f%%",
+          gGcRsScreenW, gGcRsScreenH, GC_SCALE_VERY_LOW / 10.0, GC_SCALE_LOW / 10.0,
+          GC_SCALE_MEDIUM / 10.0, GC_SCALE_HIGH / 10.0);
 }
