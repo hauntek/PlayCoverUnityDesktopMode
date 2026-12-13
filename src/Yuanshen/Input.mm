@@ -370,13 +370,6 @@ static void MousePosRef(GcVec3 *out) {
 
 static bool MousePresent(void *method) { (void)method; return true; }
 
-static void MouseScrollRef(GcVec2 *out) {
-    if (!out) return;
-    out->x = gScrollX;
-    out->y = gScrollY;
-    gScrollX = gScrollY = 0;
-}
-
 static void InstallInputSource(void) {
     static int installed;
     if (installed) return;
