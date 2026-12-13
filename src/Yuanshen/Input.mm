@@ -538,12 +538,6 @@ static int Install(void) {
     hooks += Hook(input, "GetAxisRaw", 1, (void *)(uintptr_t)AxisValue);
     hooks += Hook(input, "INTERNAL_get_mousePosition", 1, (void *)(uintptr_t)MousePosRef);
     hooks += Hook(input, "get_mousePresent", 0, (void *)(uintptr_t)MousePresent);
-
-    // 原神引擎静态链接进主程序, Cursor 方法没有 icall 槽位, 通用层会自动退回代码页跳板。
-    if (!Il2CppCursorInstall(0, GcAfterCursorSync)) {
-        DmError("gcin: Cursor 状态层安装失败");
-        return 0;
-    }
     if (hooks < 4) { DmLog("gcin: Input hooks 只装成 %d 个", hooks); return 0; }
 
     Il2CppTextInputObserve();     // 监听 UITextField/UITextView 焦点, 供 Il2CppTextInputFocused 判定
