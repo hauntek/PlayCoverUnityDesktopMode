@@ -149,7 +149,6 @@ int  Il2CppCursorInstall(int deferSync, void (*onSync)(void));
 int  Il2CppCursorVisible(void);
 int  Il2CppCursorLockState(void);
 int  Il2CppCursorWantsLock(void);      // !visible || lockState == Locked
-int  Il2CppCursorTouched(void);
 
 #ifdef __cplusplus
 }
