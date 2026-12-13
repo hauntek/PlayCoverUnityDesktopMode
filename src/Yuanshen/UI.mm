@@ -174,14 +174,9 @@ static int DmGcSetupInputDeviceType(int64_t fileOff) {
 static int DmGcApplyDesktopLayout(void) {
     if (!DmGcInit()) return 0;
     const char *exe = DmGcMainExecutablePath();
-    if (!exe) {
-        DmError("gc: 取不到主程序路径");
-        return 0;
-    }
-    const int64_t offLayout =
-        Il2CppSearchBytesInFile(exe, kSeqLayoutVersion, sizeof kSeqLayoutVersion);
-    const int64_t offDevice =
-        Il2CppSearchBytesInFile(exe, kSeqInputDeviceType, sizeof kSeqInputDeviceType);
+    if (!exe) { DmError("gc: 取不到主程序路径"); return 0; }
+    const int64_t offLayout = Il2CppSearchBytesInFile(exe, kSeqLayoutVersion, sizeof kSeqLayoutVersion);
+    const int64_t offDevice = Il2CppSearchBytesInFile(exe, kSeqInputDeviceType, sizeof kSeqInputDeviceType);
     DmLog("gc: base=%p 字节序列 layout=%lld device=%lld",
           (void *)gGcMain.textLo, (long long)offLayout, (long long)offDevice);
     gGcLayoutPatched |= DmGcSetupLayoutVersion(offLayout);
