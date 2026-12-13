@@ -519,12 +519,12 @@ static int Install(void) {
     if (!gInImg.textLo) return 0;
     if (!Il2CppCursorInstall(0, GcAfterCursorSync)) {
         DmError("gcin: Cursor 状态层安装失败");
-        return;
+        return 0;
     }
 
     if (!Il2CppCursorTouched()) {
         DmLog("gcin: 等 il2cpp 就绪, 1 秒后重试");
-        return;
+        return 0;
     }
 
     void *input = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Input");
