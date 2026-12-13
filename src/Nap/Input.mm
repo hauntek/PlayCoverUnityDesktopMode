@@ -634,21 +634,22 @@ static void DmSendEvent(id self, SEL _cmd, id event) {
             if (gOrigSendEvent) ((void(*)(id,SEL,id))gOrigSendEvent)(self, _cmd, event);
             return;
         }
-        // 指针位置(窗口内比例, 左下原点) — 仅在门控通过后更新
+        // 指针位置(窗口内比例, 左下原点).
         @try {
-            if (evWin) {
+            id posWin = evWin ? evWin : keyWin;
+            if (posWin) {
                 CGPoint p = ((CGPoint(*)(id,SEL))objc_msgSend)(event, sel_registerName("locationInWindow"));
-                // 用内容区(不含标题栏)归一化.
-                // 按 frame 算会让指针越靠上越偏下(顶部约差 70px).
-                id cv = ((id(*)(id,SEL))objc_msgSend)(evWin, sel_registerName("contentView"));
+                id cv = ((id(*)(id,SEL))objc_msgSend)(posWin, sel_registerName("contentView"));
                 CGRect b = cv ? ((CGRect(*)(id,SEL))objc_msgSend)(cv, sel_registerName("bounds"))
-                              : ((CGRect(*)(id,SEL))objc_msgSend)(evWin, sel_registerName("frame"));
+                              : ((CGRect(*)(id,SEL))objc_msgSend)(posWin, sel_registerName("frame"));
                 if (b.size.width > 1 && b.size.height > 1) {
                     inContent = (p.x >= b.origin.x && p.x < b.origin.x + b.size.width &&
                                  p.y >= b.origin.y && p.y < b.origin.y + b.size.height);
-                    if (inContent && p.x >= 0 && p.y >= 0)
-                        DmOnNSEventPos((p.x - b.origin.x) / b.size.width,
-                                       (p.y - b.origin.y) / b.size.height);
+                    double nx = (p.x - b.origin.x) / b.size.width;
+                    double ny = (p.y - b.origin.y) / b.size.height;
+                    if (nx < 0) nx = 0; if (nx > 1) nx = 1;
+                    if (ny < 0) ny = 0; if (ny > 1) ny = 1;
+                    DmOnNSEventPos(nx, ny);
                 }
             }
         } @catch (NSException *e) { (void)e; }
