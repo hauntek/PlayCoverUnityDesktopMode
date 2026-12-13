@@ -5,7 +5,7 @@
 //   - Input.GetAxis/GetAxisRaw -> 鼠标视角 (MouseAxis1/2/3, Mouse X/Y/ScrollWheel)
 //   - Input.INTERNAL_get_mousePosition / INTERNAL_get_mouseScrollDelta
 //   - Cursor.* 只更新可见/锁定状态; 锁定/显示/失焦/回焦由 il2cpp_Core 统一处理
-//   - NSApplication sendEvent: 接管: 移动/按键/滚轮/修饰键
+//   - NSEvent 本地监视器: 移动/按键/滚轮/修饰键
 //
 // 与 ZZZ 的 Inject.mm/InputSystem 虚拟设备无关; 不调用 DmInputInit.
 #include "runtime.h"
@@ -377,41 +377,21 @@ static void MouseScrollRef(GcVec2 *out) {
     gScrollX = gScrollY = 0;
 }
 
-static id (^gGcEventBlock)(id);
-static IMP gGcOrigSendEvent;
-
-// 接管 -[NSApplication sendEvent:], 需要吞掉时不调用原实现.
-static void GcSendEvent(id self, SEL _cmd, id ev) {
-    const id keep = gGcEventBlock ? gGcEventBlock(ev) : ev;
-    if (!keep) return;                                  // 吞掉
-    if (gGcOrigSendEvent) ((void(*)(id,SEL,id))gGcOrigSendEvent)(self, _cmd, ev);
-}
-
 static void InstallInputSource(void) {
     static int installed;
     if (installed) return;
     installed = 1;
-    Class appCls = NSClassFromString(@"NSApplication");
-    Method m = appCls ? class_getInstanceMethod(appCls, sel_registerName("sendEvent:")) : NULL;
-    if (!m) { DmLog("gcin: 无 sendEvent:"); return; }
+    Class nseCls = NSClassFromString(@"NSEvent");
+    SEL addSel = NSSelectorFromString(@"addLocalMonitorForEventsMatchingMask:handler:");
+    if (!nseCls || ![nseCls respondsToSelector:addSel]) {
+        DmLog("gcin: 无 NSEvent monitor");
+        return;
+    }
 
     id (^blk)(id) = ^id(id ev) {
-        const long t = ((long(*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"type"));
-        if (!ActiveWindow()) {
-            gDx = gDy = 0;
-            return ev;
-        }
-        // Events delivered for another window (panels, floating views) belong to
-        // AppKit: handling them here would feed the game input that is not the game's.
-        Class appc = NSClassFromString(@"NSApplication");
-        id app = appc ? ((id(*)(id, SEL))objc_msgSend)(appc, sel_registerName("sharedApplication")) : nil;
-        id keyWin = app ? ((id(*)(id, SEL))objc_msgSend)(app, sel_registerName("keyWindow")) : nil;
-        id evWin = ((id(*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"window"));
-        if (evWin && keyWin && evWin != keyWin) {
-            gDx = gDy = 0;
-            return ev;
-        }
+        if (!ActiveWindow()) { gDx = gDy = 0; return ev; }
         @try {
+            const long t = ((long(*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"type"));
             switch (t) {
                 case 1: case 2: {
                     const BOOL down = (t == 1);
@@ -498,10 +478,12 @@ static void InstallInputSource(void) {
         } @catch (NSException *e) { (void)e; }
         return ev;
     };
-    gGcEventBlock = blk;
-    gGcOrigSendEvent = method_getImplementation(m);
-    method_setImplementation(m, (IMP)GcSendEvent);
-    DmLog("gcin: sendEvent: 已接管");
+    // 本地监视器: 返回 nil 即吞掉事件, 返回 ev 则继续派发.
+    const NSUInteger mask = (1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) |
+                            (1u << 25) | (1u << 26) | (1u << 5) | (1u << 6) |
+                            (1u << 7) | (1u << 22) | (1u << 10) | (1u << 11) | (1u << 12);
+    id mon = ((id(*)(id, SEL, NSUInteger, id))objc_msgSend)((id)nseCls, addSel, mask, blk);
+    DmLog("gcin: NSEvent monitor %s", mon ? "已安装" : "安装失败");
 }
 
 static void StartReapply(void) {
