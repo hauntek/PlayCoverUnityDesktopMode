@@ -31,7 +31,10 @@ __attribute__((constructor)) static void DmEntry(void) {
 static void DmBoot(void) {
     Il2CppLogOpen();
     DmLog("=== unity desktop mode skeleton (based on il2cpp_Core) ===");
-    if (!il2cpp_ApiInit()) { DmError("boot: il2cpp_ApiInit 失败"); return; }
+    if (!il2cpp_ApiInit()) {
+        DmError("boot: il2cpp_ApiInit 失败");
+        return;
+    }
     DmLog("boot: il2cpp API 就绪");
     Il2CppImage fw;
     if (!Il2CppFindUnityFramework(&fw)) {
@@ -51,17 +54,10 @@ static void DmBoot(void) {
         // 原神走自己的 NSEvent/Pointer/Input 栈, 不装 ZZZ 的 sendEvent swizzle
         // 和 Pointer 定时器(否则会周期性把指针锁解开).
         DmGcEntry();
-        return;
     }
     if ([bid isEqualToString:@"com.miHoYo.Nap"]) {
         // ZZZ 的 swizzle/输入/指针都由 DmZzzInputStart 统一安装.
         DmZzzEntry();
-        return;
     }
-    // 其它 bundle: 保持原有输入栈兜底.
-    DmInstallSwizzles();
-    DmInstallFocusObservers();
-    DmInputInit();
-    DmMouseBridgeInit();
     DmLog("boot: ok");
 }
