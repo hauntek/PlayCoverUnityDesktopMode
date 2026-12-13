@@ -1359,7 +1359,6 @@ static void CursorHookSetLock(int value) {
 int Il2CppCursorVisible(void) { return gCursorVisible; }
 int Il2CppCursorLockState(void) { return gCursorLock; }
 int Il2CppCursorWantsLock(void) { return (!gCursorVisible || gCursorLock == 1) ? 1 : 0; }
-int Il2CppCursorTouched(void) { return (gCursorLoggedVisible != -1 || gCursorLoggedLock != -1) ? 1 : 0; }
 
 int Il2CppCursorInstall(int deferSync, void (*onSync)(void)) {
     static int installed;
