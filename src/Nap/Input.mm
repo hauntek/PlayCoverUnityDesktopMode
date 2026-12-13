@@ -660,7 +660,7 @@ static void DmSendEvent(id self, SEL _cmd, id event) {
             if (gOrigSendEvent) ((void(*)(id,SEL,id))gOrigSendEvent)(self, _cmd, event);
             return;
         }
-        if (!inContent && (type == 5 || type == 6 || type == 7 || type == 8 || type == 22)) {
+        if (!inContent && (type == 5 || type == 22)) {
             if (gOrigSendEvent) ((void(*)(id,SEL,id))gOrigSendEvent)(self, _cmd, event);
             return;
         }
