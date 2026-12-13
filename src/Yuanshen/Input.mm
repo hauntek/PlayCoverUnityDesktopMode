@@ -517,16 +517,6 @@ static void ResolveScreenSize(void) {
 
 static int Install(void) {
     if (!gInImg.textLo) return 0;
-    if (!Il2CppCursorInstall(0, GcAfterCursorSync)) {
-        DmError("gcin: Cursor 状态层安装失败");
-        return 0;
-    }
-
-    if (!Il2CppCursorTouched()) {
-        DmLog("gcin: 等 il2cpp 就绪, 1 秒后重试");
-        return 0;
-    }
-
     void *input = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Input");
     if (!input) { DmError("gcin: Input 类未就绪"); return 0; }
     if (!ResolveState()) { DmError("gcin: UnityInputState 未就绪"); return 0; }
@@ -548,6 +538,12 @@ static int Install(void) {
     hooks += Hook(input, "GetAxisRaw", 1, (void *)(uintptr_t)AxisValue);
     hooks += Hook(input, "INTERNAL_get_mousePosition", 1, (void *)(uintptr_t)MousePosRef);
     hooks += Hook(input, "get_mousePresent", 0, (void *)(uintptr_t)MousePresent);
+
+    // 原神引擎静态链接进主程序, Cursor 方法没有 icall 槽位, 通用层会自动退回代码页跳板。
+    if (!Il2CppCursorInstall(0, GcAfterCursorSync)) {
+        DmError("gcin: Cursor 状态层安装失败");
+        return 0;
+    }
     if (hooks < 4) { DmLog("gcin: Input hooks 只装成 %d 个", hooks); return 0; }
 
     Il2CppTextInputObserve();     // 监听 UITextField/UITextView 焦点, 供 Il2CppTextInputFocused 判定
