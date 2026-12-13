@@ -6,5 +6,4 @@ void DmGcEntry(void) {
     DmGcUiStart();
     DmGcInputStart();
     DmGcRenderScaleStart();
-    DmLog("boot: ok");
 }
