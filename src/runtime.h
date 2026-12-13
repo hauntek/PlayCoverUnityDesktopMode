@@ -2,7 +2,7 @@
 // 骨架公共头: 共享 il2cpp_Core (锚点/API/解析/icall hook)
 
 // 正式版默认关闭日志; 需要排查时取消注释并重新编译.
-#define DM_ENABLE_LOG 1
+// #define DM_ENABLE_LOG 1
 
 #include "il2cpp_Core.h"
 
