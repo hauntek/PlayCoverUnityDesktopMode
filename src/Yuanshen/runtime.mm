@@ -11,7 +11,7 @@ void DmGcEntry(void) {
     if (!Il2CppCursorTouched()) {
         DmLog("gcin: 等 il2cpp 就绪, 1 秒后重试");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1ull * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            DmZzzEntry();
+            DmGcEntry();
         });
         return;
     }
