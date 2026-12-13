@@ -192,9 +192,12 @@ static int DmGcApplyDesktopLayout(void) {
 
 static void DmGcRetry(int attempt) {
     if (DmGcApplyDesktopLayout()) return;
-    if (attempt >= 30) { DmError("gc: 补丁重试 %d 次后放弃", attempt); return; }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2ull * NSEC_PER_SEC),
-                   dispatch_get_main_queue(), ^{ DmGcRetry(attempt + 1); });
+    if (attempt >= 30) { DmError("gc: 补丁重试 %d 次后放弃", attempt);
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2ull * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        DmGcRetry(attempt + 1);
+    });
 }
 
 // ===== PC UI 入口 =====
