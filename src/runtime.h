@@ -2,7 +2,7 @@
 // 骨架公共头: 共享 il2cpp_Core (锚点/API/解析/icall hook)
 
 // 正式版默认关闭日志; 需要排查时取消注释并重新编译.
-// #define DM_ENABLE_LOG 1
+#define DM_ENABLE_LOG 1
 
 #include "il2cpp_Core.h"
 
@@ -28,12 +28,14 @@ bool DmMouseBridgeInit(void);
 
 // ---- 原神(Genshin) ----
 void DmGcEntry(void);
+void DmGcAfterCursorSync(void); // 原神 Cursor 同步后的回调(锁定时把 legacy 鼠标位置居中)
 void DmGcUiStart(void);     // 原神 PC UI
 void DmGcInputStart(void);   // 原神键鼠/滚轮输入
 void DmGcRenderScaleStart();   // CameraTargets 倍率改写(hook CameraTargets)
 
 // ---- ZZZ ----
 void DmZzzEntry(void);
+void DmZzzAfterCursorSync(void); // 绝区零 Cursor 同步后的回调(锁定时把 legacy 鼠标位置居中)
 void DmZzzUiStart(void);     // 绝区零 PC UI
 void DmZzzInputStart(void);   // 绝区零键鼠/滚轮输入
 void DmZzzRenderScaleTraceStart(void);   // renderScale 倍率改写(hook set_renderScale)
