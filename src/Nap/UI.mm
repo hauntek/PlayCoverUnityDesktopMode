@@ -125,12 +125,16 @@ static int DmZzzApplyDesktopLayout(void) {
 // ===== PC UI 入口 =====
 static void DmZzzRetry(int attempt) {
     if (DmZzzApplyDesktopLayout()) return;
-    if (attempt >= 30) { DmError("ui: 补丁重试 %d 次后放弃", attempt); return; }
+    if (attempt >= 30) {
+        DmError("ui: 补丁重试 %d 次后放弃", attempt);
+        return;
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2ull*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         DmZzzRetry(attempt + 1);
     });
 }
 
+// ===== PC UI 入口 =====
 void DmZzzUiStart(void) {
     DmLog("zzz: PC UI 初始化");
     DmZzzRetry(0);
