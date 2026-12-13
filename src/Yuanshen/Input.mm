@@ -177,7 +177,7 @@ static void GcPointerGained(void) {
     }
 }
 // 通用 Cursor 层每次同步后调用: 锁定时把 legacy 鼠标位置停在屏幕中心
-void DmGcAfterCursorSync(void) {
+static void GcAfterCursorSync(void) {
     if (Il2CppPointerIsLocked() && gSW > 0 && gSH > 0) {
         gPosX = (float)(gSW / 2);
         gPosY = (float)(gSH / 2);
@@ -517,6 +517,16 @@ static void ResolveScreenSize(void) {
 
 static int Install(void) {
     if (!gInImg.textLo) return 0;
+    if (!Il2CppCursorInstall(0, GcAfterCursorSync)) {
+        DmError("gcin: Cursor 状态层安装失败");
+        return;
+    }
+
+    if (!Il2CppCursorTouched()) {
+        DmLog("gcin: 等 il2cpp 就绪, 1 秒后重试");
+        return;
+    }
+
     void *input = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Input");
     if (!input) { DmError("gcin: Input 类未就绪"); return 0; }
     if (!ResolveState()) { DmError("gcin: UnityInputState 未就绪"); return 0; }
