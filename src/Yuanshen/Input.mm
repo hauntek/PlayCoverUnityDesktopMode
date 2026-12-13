@@ -18,7 +18,6 @@
 #include <dispatch/dispatch.h>
 #include <string.h>
 
-typedef struct { float x, y; } GcVec2;
 typedef struct { float x, y, z; } GcVec3;
 
 static Il2CppImage gInImg;
