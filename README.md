@@ -34,21 +34,22 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 
 ## 支持的游戏与功能
 
-两款游戏共用 `src/Core/` 的 il2cpp 基础层，各自只保留游戏相关的 PC UI 补丁与输入接管。
+两款游戏共用 `src/Core/` 的 il2cpp 基础层（锚点、API 解析、icall 槽位、代码页补丁、通用指针锁定、
+通用 Cursor 状态），各自只保留游戏相关的 PC UI 补丁、输入接管与渲染分辨率改写。
 下表是各自的功能与实现方式；每节末尾的可折叠块是对应截图。
 
 ### 原神 6.7.0 ~ 7.2.0
 
 | 功能 | 实现 |
 |---|---|
-| PC UI + 键位提示 | `GetApplicationPlatform`和`get_platform` 改成返回 `WindowsPlayer(2)` |
-| 高清模式 | hook `UpdateInnerTarget`，把游戏传入的分辨率改写（极低/低/中/高/极高 → 1920x1080 / 2560×1440 / 3200×1800 / 3840×2160） 
-| 键盘 | NSEvent sendEvent → `kMacKeys` → `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图；按下/抬起成对吞放，避免卡键 |
+| PC UI + 键位提示 | 在 `InitLayoutVersion` / `InitInputDeviceType` 两个调用点把 `bl` 改成 `MOV X0,#2`（`RuntimePlatform.WindowsPlayer`），getter 函数体不动 |
+| 高清模式 | hook `PostProcessLayer.UpdateInnerTarget`，按 `CameraTargets` 当前宽度判定档位，把渲染目标**重设**为「屏幕 × 档位比例」（极低/低/中/高 → 50% / 66.7% / 83.3% / 100%） |
+| 键盘 | NSEvent 本地监视器 → `kMacKeys` → `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图；`gHeld` 每 16ms 回写防掉键；文本输入期间放行给 AppKit |
 | 鼠标视角 | NSEvent delta × `Screen/view` 比例 → `Input.GetAxis("MouseAxis1/2")` |
 | 鼠标位置 | `INTERNAL_get_mousePosition` 返回窗口内容区换算后的渲染坐标；指针移出窗口时钳制到边缘（不跳到中心） |
-| 滚轮 | NSEvent `scrollingDeltaX/Y` → `MouseAxis3` / `INTERNAL_get_mouseScrollDelta` |
+| 滚轮 | NSEvent `scrollingDeltaX/Y` → `MouseAxis3` / `UnityInputState +0xc8` 滚轮 delta |
 | 指针锁定 | `Cursor.visible/lockState` → `Il2CppPointerSync` → `CGAssociate(0/1)` |
-| 其它 | Rewired 5 个平台开关关闭、F1–F12/小键盘/修饰键、失焦释放、回焦恢复；只接管游戏窗口的事件（其他窗口放行给 AppKit）；点击内容区补 `activate + makeKeyWindow`；键盘状态只在 app 退到后台时兜底清理 |
+| 其它 | Rewired 5 个平台开关关闭、F1–F12/小键盘/修饰键、失焦释放、回焦恢复；只接管前台且有 `keyWindow` 时的事件（其他情况放行给 AppKit）；指针锁定态点击成对吞放，未锁定放行；键盘状态只在 app 退到后台时兜底清理 |
 
 详细实现见 [src/Yuanshen/README.md](src/Yuanshen/README.md)。
 
@@ -63,15 +64,15 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 
 | 功能 | 实现 |
 |---|---|
-| PC UI | 交换 `LayoutPlatformSettingContext.IsShowOnUIInner` 的两条布局分支目标 |
+| PC UI | 交换 `LayoutPlatformSettingContext.IsShowOnUIInner` 的两条布局分支目标（按体内第 4 / 第 6 条 `tbnz` 定位） |
 | 渲染分辨率 | hook `UniversalRenderPipelineAsset.set_renderScale`，把游戏传入的倍率 ×2（低/中/高 → 2560×1440 / 3200×1800 / 3840×2160） |
+| 渲染目标放大 | 每 0.25 秒扫描所有相机的 `RTUnit*` 渲染目标，按名字里的 `_<宽>x<高>_` ×2 重建 |
 | 键盘绑定 | UnityFramework 文件特征码命中后把 `b.ne` 改成 `b` |
-| 布局分支定位 | 按 `IsShowOnUIInner` 体内第 4 / 第 6 条 `tbnz` 定位并交换目标，不写死偏移 |
-| 键盘 | NSEvent sendEvent → `kMacKeys` → InputSystem 虚拟键盘位图 + legacy `gIn.key` |
+| 键盘 | NSEvent 本地监视器 → `kMacKeys` → InputSystem 虚拟键盘位图 + legacy `gHeld` |
 | 鼠标视角 | NSEvent delta × `Screen/view` → `StateEvent +0x20` → InputSystem `Mouse.current.delta` |
 | 滚轮 | NSEvent `scrollWheel` → InputSystem scroll + `Input.mouseScrollDelta` |
 | 指针锁定 | `Cursor.visible/lockState` → `Il2CppPointerSync` → `CGAssociate(0/1)` |
-| 其它 | 11 个 legacy Input hook（Cursor 的 4 个由核心 `Il2CppCursor*` 接管）、CADisplayLink 帧泵、失焦释放、回焦恢复；按键事件吞掉不生成触摸（标题栏等窗口装饰除外） |
+| 其它 | 5 个 legacy Input icall 槽位 hook（`GetAxis/GetAxisRaw/get_mousePresent/get_mousePosition/get_mouseScrollDelta`）、虚拟 `FastMouse` / `FastKeyboard`、16ms 定时泵、失焦释放、回焦恢复；指针锁定时按键吞掉不生成触摸，未锁定放行给系统 |
 
 详细实现见 [src/Nap/README.md](src/Nap/README.md)。
 
@@ -96,16 +97,18 @@ UnityDesktopModeSkeleton/
     ├── runtime.mm             # 共享入口：日志、il2cpp 初始化、bundle 分派
     ├── Core/
     │   ├── il2cpp_Core.h
-    │   └── il2cpp_Core.mm     # il2cpp 基础设施 + 通用指针锁定 + 通用 Cursor 状态
+    │   └── il2cpp_Core.mm     # il2cpp 基础设施 + 通用指针锁定 + 通用 Cursor 状态 + 文本框焦点
     ├── Yuanshen/
     │   ├── runtime.mm         # 原神入口
     │   ├── UI.mm              # 原神 PC UI
     │   ├── Input.mm           # 原神键鼠/滚轮/指针策略
+    │   ├── RenderScaleTrace.mm# 原神渲染精度改写
     │   └── README.md
     ├── Nap/
     │   ├── runtime.mm         # 绝区零入口
     │   ├── UI.mm              # 绝区零 PC UI
     │   ├── Input.mm           # 绝区零输入
+    │   ├── RenderScaleTrace.mm# 绝区零 renderScale 倍率 + 渲染目标放大
     │   └── README.md
     └── vendor/
         ├── build_dobby.sh     # 把 Dobby 编成 .build/libdobby.a
@@ -140,7 +143,7 @@ Dobby 只在“方法没有 icall 槽位”时使用（原神这类静态链接�
 - **镜像兼容**：优先 `UnityFramework.framework`，原神没有该 framework 时自动回退 Image；
 - **托管方法解析**：按程序集/命名空间/类/方法名定位，支持跳转桩跟随；
 - **icall 槽位 hook**：替换 `__DATA` 里的内部调用缓存指针，不改代码页；
-- **代码页补丁**：整页 remap 写入，支持 12 字节跳板/入口改写；
+- **代码页补丁**：整页 remap 写入，支持 8/16 字节跳板/入口改写；
 - **通用指针模块**：`Il2CppPointer*` 统一处理光标显示/隐藏、`CGAssociate` 锁定/释放、
   窗口居中、失焦释放、回焦恢复；游戏侧只提供“是否想锁”的回调。同步完全是事件驱动的
   （`Cursor` setter、失焦、回焦），没有轮询定时器；应用与窗口通知常成对触发，回焦在
@@ -148,7 +151,10 @@ Dobby 只在“方法没有 icall 槽位”时使用（原神这类静态链接�
 - **通用 Cursor 状态**：`Il2CppCursor*` 接管 `UnityEngine.Cursor` 的
   `set/get_visible` 与 `get/set_lockState`，记录游戏想要的状态并驱动指针层。
   每个方法先试 icall 槽位（UnityFramework 形态），没有槽位时用 Dobby 生成 trampoline
-  （静态链接形态）；同一次状态切换里的多个 setter 可合并成一次同步。
+  （静态链接形态）；同一次状态切换里的多个 setter 可合并成一次同步；
+- **原生文本输入焦点**：`Il2CppTextInputObserve()` / `Il2CppTextInputFocused()` 监听
+  `UITextField` / `UITextView` 的 begin/end editing 通知，游戏侧在文本编辑期间把键盘事件
+  交还 AppKit。
 
 ## 第三方组件
 
@@ -165,7 +171,8 @@ Dobby 只在“方法没有 icall 槽位”时使用（原神这类静态链接�
 ## 说明
 
 - 定位优先使用非混淆入口和代码特征，不依赖游戏内固定地址；
-- PC UI 补丁、键盘映射、InputSystem 注入等仍与游戏版本相关，游戏版本更新时自动按il2cpp特征定位；
+- PC UI 补丁、键盘映射、InputSystem 注入、渲染分辨率改写等仍与游戏版本相关，游戏版本更新时
+  自动按 il2cpp 特征/方法名定位。
 
 ## 日志
 
@@ -195,4 +202,4 @@ log stream --predicate 'eventMessage CONTAINS "napdm"'
 ```
 
 然后重新执行 `./build.sh`。开启后日志会写到 app 沙盒的
-`Downloads/nap_dm.log`，同时输出到 `os_log`。
+`Downloads/nap_dm.log`（写不了时依次回退到 `NSTemporaryDirectory()` 和 `/tmp`），同时输出到 `os_log`。
