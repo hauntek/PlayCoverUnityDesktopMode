@@ -347,8 +347,6 @@ scale: 屏幕 3840x2160, 档位映射 极低50.0% 低66.7% 中83.3% 高100.0%
   需要给未知轴加 trampoline 调原函数；
 - `Rewired ConfigVars` 目前只要至少 2 个补丁成功就会继续安装，日志里的 `rewired=n` 可确认实际数量；
 - 鼠标 delta 的 50ms 有效期用于避免松开鼠标后旧 delta 持续转镜头；
-- **游戏内的输入框无法打字**：本插件把非 Cmd 的 `keyDown` 吞掉（写位图给快捷键用），
-  AppKit 因此收不到字符事件。已确认原神的输入框由 Unity 自己绘制 —— 视图树里没有
-  `UITextField`/`UITextView`，`UINSInputView` 的 `insertText:` 从未被调用；直接放行事件
-  只会触发系统提示音。要修复需要定位游戏的输入框对象并主动激活它的原生输入框。
-  （代码已保留 `Il2CppTextInputFocused()` 门控，若将来出现原生文本框会自动放行键盘事件。）
+- **输入框打字**：文本输入期间由 `Il2CppTextInputFocused()` 门控把 `keyDown`/`keyUp` 原样放行给
+  AppKit；该门控依赖 `UITextField`/`UITextView` 的 begin/end editing 通知（`Il2CppTextInputObserve()`），
+  如果某个输入框不经过这两类原生控件，门控不会触发，字符仍会按快捷键路径被吞掉。
