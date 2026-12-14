@@ -72,7 +72,7 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 | 鼠标视角 | NSEvent delta × `Screen/view` → `StateEvent +0x20` → InputSystem `Mouse.current.delta` |
 | 滚轮 | NSEvent `scrollWheel` → InputSystem scroll + `Input.mouseScrollDelta` |
 | 指针锁定 | `Cursor.visible/lockState` → `Il2CppPointerSync` → `CGAssociate(0/1)` |
-| 其它 | 5 个 legacy Input icall 槽位 hook（`GetAxis/GetAxisRaw/get_mousePresent/get_mousePosition/get_mouseScrollDelta`）、虚拟 `FastMouse` / `FastKeyboard`、16ms 定时泵、失焦释放、回焦恢复；指针锁定时按键吞掉不生成触摸，未锁定放行给系统 |
+| 其它 | 5 个 legacy Input icall 槽位 hook（`GetAxis/GetAxisRaw/...`）、虚拟 `FastMouse` / `FastKeyboard`、16ms 定时泵、失焦释放、回焦恢复；指针锁定时按键吞掉不生成触摸，未锁定放行给系统 |
 
 详细实现见 [src/Nap/README.md](src/Nap/README.md)。
 
