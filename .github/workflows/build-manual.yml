@@ -35,10 +35,10 @@ jobs:
           echo "构建目标: $ref"
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           ref: ${{ steps.ref.outputs.value }}
-          submodules: recursive
+          submodules: "recursive"
 
       - name: Validate retention
         env:
@@ -69,7 +69,7 @@ jobs:
           ls -l libUnityDesktopModeSkeleton.dylib
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: UnityDesktopModeSkeleton
           path: libUnityDesktopModeSkeleton.dylib
