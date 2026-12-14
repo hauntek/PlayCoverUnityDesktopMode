@@ -7,7 +7,6 @@
 //   - Cursor.* 只更新可见/锁定状态; 锁定/显示/失焦/回焦由 il2cpp_Core 统一处理
 //   - NSEvent 本地监视器: 移动/按键/滚轮/修饰键
 //
-// 与 ZZZ 的 Inject.mm/InputSystem 虚拟设备无关; 不调用 DmInputInit.
 #include "runtime.h"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
