@@ -1,7 +1,8 @@
 # 绝区零桌面模式（Nap）
 
 本目录只放绝区零（`com.miHoYo.Nap`）相关实现。共享 il2cpp 基础层在 `src/Core/`，
-两个游戏共用的指针锁定/显示隐藏/失焦回焦在 `src/Core/il2cpp_Core.mm`，本目录不重复实现。
+两个游戏共用的指针锁定/显示隐藏/失焦回焦/`Cursor` 状态层在 `src/Core/il2cpp_Core.mm`，
+本目录不重复实现。
 
 ![绝区零桌面模式：PC UI、键位提示与 2× 渲染分辨率](../../img/Nap.png)
 
@@ -12,11 +13,12 @@
 
 | 文件 | 作用 |
 |---|---|
-| [runtime.mm](runtime.mm) | 绝区零入口，只分派：`DmZzzUiStart()` + `DmZzzInputStart()` |
-| [UI.mm](UI.mm) | PC UI：`IsShowOnUIInner` 分支、键盘绑定补丁 |
-| [Input.mm](Input.mm) | 输入：legacy Input hooks、InputSystem 虚拟键鼠、NSEvent、键盘、指针策略 |
+| [runtime.mm](runtime.mm) | 绝区零入口，只分派：`DmZzzUiStart()` + `DmZzzInputStart()` + `DmZzzRenderScaleTraceStart()` |
+| [UI.mm](UI.mm) | PC UI：`IsShowOnUIInner` 分支互换、键盘绑定补丁 |
+| [Input.mm](Input.mm) | 输入：NSEvent 本地监视器、`FastMouse`/`FastKeyboard` 虚拟设备、5 个 legacy Input icall hook、指针策略 |
+| [RenderScaleTrace.mm](RenderScaleTrace.mm) | renderScale 倍率 ×2 + `RTUnit*` 渲染目标放大 |
 | `../runtime.h` | 共享声明与日志宏 |
-| `../Core/il2cpp_Core.*` | il2cpp 锚点/API 解析、指针锁定/显示隐藏/失焦回焦 |
+| `../Core/il2cpp_Core.*` | il2cpp 锚点/API 解析、指针锁定/显示隐藏/失焦回焦、`Cursor` 状态层 |
 
 启动链路：
 
@@ -25,17 +27,23 @@ src/runtime.mm  (共享 DmBoot)
   └─ bundle id == com.miHoYo.Nap
        └─ DmZzzEntry()                // Nap/runtime.mm
             ├─ DmZzzUiStart()         // Nap/UI.mm
-            └─ DmZzzInputStart()      // Nap/Input.mm
+            ├─ DmZzzInputStart()      // Nap/Input.mm
+            └─ DmZzzRenderScaleTraceStart() // Nap/RenderScaleTrace.mm
 ```
 
-`DmZzzInputStart()` 内部顺序：
+`DmZzzInputStart()` 里 `Install()` 做的事情（按顺序）：
 
 ```cpp
-DmInstallSwizzles();        // NSApplication sendEvent: / UnityView keyCommands
-DmInstallFocusObservers();  // 核心 Il2CppPointerInstall
-DmInputInit();              // 15 个 legacy Input / Cursor icall 钩子
-DmMouseBridgeInit();        // InputSystem 虚拟鼠标/键盘 + CADisplayLink 帧泵
+ProbeInputReady();          // 等 il2cpp + InputSystem 就绪
+Hook(Input, ...) x5;        // 5 个 legacy Input icall 槽位钩子
+Il2CppCursorInstall(1, ...); // Cursor 状态层（延迟合并同步）
+Il2CppTextInputObserve();   // 文本框焦点监听
+InstallInputSource();       // NSEvent 本地监视器
+Il2CppPointerInstall(...);  // 指针锁定/失焦回焦
+StartReapply();             // 16ms 定时泵：虚拟设备 + 状态回写
 ```
+
+`Install()` 失败会每秒重试，最多 60 次。
 
 ## 2. PC UI 是怎么出来的
 
@@ -45,8 +53,8 @@ DmMouseBridgeInit();        // InputSystem 虚拟鼠标/键盘 + CADisplayLink �
 ### 2.1 `IsShowOnUIInner` 分支互换
 
 [UI.mm](UI.mm) 先用 il2cpp 解析出
-`MoleMole.LayoutPlatformSettingContext.IsShowOnUIInner`，再在方法体里按**出现顺序**
-收集 `tbnz w0,#0`：
+`Logic.dll` / `MoleMole.LayoutPlatformSettingContext.IsShowOnUIInner`，再在方法体里按**出现顺序**
+收集 `tbnz`（第一条 `w0` 寄存器）：
 
 ```text
 A = 第 4 条    B = 第 6 条    第 3 条用于校验
@@ -66,7 +74,7 @@ B 的 tbnz -> 改成 tbnz，目标取 A 原目标
 命中后打印：
 
 ```text
-ui: IsShowOnUIInner 补丁(体内+0x168/0x1ac) 37000d20->35000ea0, ...
+ui: IsShowOnUIInner 补丁(体内+%#lx/%#lx) -> %08x, %08x
 ```
 
 ### 2.2 为什么不替身 `MouseInputEnhancement`
@@ -95,43 +103,50 @@ ui: IsShowOnUIInner 补丁(体内+0x168/0x1ac) 37000d20->35000ea0, ...
 
 ## 3. 键盘是怎么工作的
 
-绝区零同时维护两条键盘通路：
+绝区零的 PC 键位同时走两条通路：InputSystem 虚拟键盘和 legacy Input。两条都由同一个
+`gHeld[512]` 驱动：
 
 ```text
-DmHandleKeyEvent(keyCode, type, flags, isRepeat)
+NSEvent keyDown / keyUp / flagsChanged
   -> kMacKeys[128] 映射成 Unity KeyCode
-  -> SetKey() 去重
-  -> SendGameKey()
-       ├─ DmKbSetKey()   -> InputSystem 虚拟键盘位图
-       └─ DmInputSetKey()-> legacy Input 状态 gIn.key
+  -> SendKey(code, down)
+       ├─ gHeld[code] = down
+       ├─ WriteKeyState() -> gKbBits[96]（InputSystem 键盘位图）
+       └─ QueueKeyboard() -> StateEvent(QueueEvent) 投递给虚拟键盘
 ```
 
 ### 3.1 NSEvent 入口
 
-`DmInstallSwizzles()` 接管：
+`InstallInputSource()` 接管 NSEvent 本地监视器 `addLocalMonitorForEventsMatchingMask:handler:`：
 
-- `NSApplication sendEvent:`：`keyDown` / `keyUp` / `flagsChanged` 交给 `DmHandleKeyEvent`；
-- `UnityView keyCommands`：提供桌面基础按键命令集合。
+- `keyDown` / `keyUp` / `flagsChanged` 交给键盘逻辑；
+- 鼠标移动/拖拽、鼠标键、滚轮交给鼠标逻辑；
+- 返回 `nil` 即吞掉事件，返回 `ev` 则继续派发。
+
+回调最前面是两层门控：`Il2CppPointerActive()`（前台）与 `keyWindow` 非空（窗口归属），
+任一不满足就原样放行。
 
 键盘细节：
 
 - `keyCode -> kMacKeys[128]`，包含字母、数字、符号、方向键、F1–F12、小键盘等；
-- `SetKey` 做去重，避免重复 down/up；
+- `gHeld` 去重，避免重复 down/up；
 - `isARepeat` 的重复 keyDown 直接吞掉；
 - `Cmd+键` 不投游戏，放行给 macOS；
 - GUI 键 `309/310` 不投游戏；
-- `flagsChanged` 用左右 side mask 推导 Shift/Ctrl/Alt，Option 有特判，CapsLock 单独发 301。
+- 映射结果超出 `gHeld` 范围（如 F17+）直接放行，不越界；
+- `flagsChanged` 用左右 side mask 推导 Shift/Ctrl/Alt，Option 有特判，CapsLock 单独发 301；
+- 文本输入期间（`Il2CppTextInputFocused()` 为真）键盘事件暂时不接管，放行给 AppKit。
 
 ### 3.2 InputSystem 键盘
 
-`DmMouseBridgeInit()` 通过反射创建：
+虚拟键盘由 `EnsureKeyboard()` 通过 il2cpp 调用 `InputSystem.AddDevice` 创建：
 
 ```text
-InputSystem.AddDevice("Keyboard", ...) -> FastKeyboard
+InputSystem.AddDevice("Keyboard", "NapDesktopKeyboard", "") -> FastKeyboard
 ```
 
-`DmKbSetKey()` 把 Unity KeyCode 转成 InputSystem Key 索引，写进 `gKbBits[96]`；
-每帧 `QueueKeyboard()`：
+`WriteKeyState()` 把 Unity KeyCode 转成 InputSystem Key 索引，写进 `gKbBits[96]`；
+`QueueKeyboard()` 每帧（或按键时）投递：
 
 ```text
 StateEvent.From(FastKeyboard, &ev, Temp)
@@ -141,9 +156,22 @@ StateEvent.From(FastKeyboard, &ev, Temp)
 
 ### 3.3 legacy Input 键盘
 
-`DmInputInit()` hook 了 `Input.GetKey/GetKeyDown/GetKeyUp`，读 `gIn.key/prevKey`；
-`DmInputEndFrame()` 在每帧泵里更新 `prevKey`。这样即使游戏某条路径走 legacy Input，
-也能拿到同一份按键状态。
+`Install()` 里的 legacy Input hook 只有 5 个：`GetAxis/GetAxisRaw/get_mousePresent/
+get_mousePosition/get_mouseScrollDelta`。
+`GetAxis` 的 `Horizontal/Vertical` 由 `gHeld['d']-gHeld['a']`、`gHeld['w']-gHeld['s']` 合成；
+`GetAxisRaw` 返回符号（-1/0/1）。
+
+> 注意：这一版**没有** hook `Input.GetKey/GetKeyDown/GetKeyUp`，只有上面两个轴方法。
+
+### 3.4 设备创建时机
+
+`ProbeInputReady()` 分两步等输入栈就绪（il2cpp 的 `Screen.width` 可读、InputSystem 的
+`devices` 非空），之后 `ReapplyKeys()` 每 16ms 调 `EnsureMouse()`/`EnsureKeyboard()`，
+各最多尝试 20 次。设备建好后：
+
+- `ReapplyKeys()` 每 16ms 把 `gHeld` 里仍按住的键重写进键盘位图并重投递一次，
+  防止引擎每帧重置状态导致长按键掉线；
+- 鼠标位置/按键/滚轮经 `sDirty` 标记，每 16ms 投递一次 `QueueMouse()`。
 
 ## 4. 鼠标视角是怎么转动的
 
@@ -151,18 +179,19 @@ StateEvent.From(FastKeyboard, &ev, Temp)
 
 ### 4.1 NSEvent 采集与缩放
 
-`DmSendEvent` 收到 `mouseMoved` / `leftMouseDragged`：
+监视器收到 `mouseMoved` / `leftMouseDragged` / `rightMouseDragged`：
 
 ```text
 NSEvent deltaX / deltaY
   -> sx = Screen.width  / view.width
      sy = Screen.height / view.height
-  -> sDx += dx * sx
-     sDy -= dy * sy
+  -> gDx =  dx * sx
+     gDy = -dy * sy
 ```
 
-`Screen` 走 il2cpp，`view` 走 `UIWindow` 的 `rootViewController.view.bounds`；
-在这台 2x 环境里日志是 `2.000/2.000`。缩放后的 delta 累加到 `sDx/sDy`。
+`Screen` 走 il2cpp，`view` 走 `UIWindowScene` 的 key window 的
+`rootViewController.view.bounds`；在这台 2x 环境里日志是 `2.000/2.000`。
+只有指针锁定态才更新 `gDx/gDy` 并立即 `QueueMouse()`；未锁定时清零。
 
 ### 4.2 InputSystem 注入
 
@@ -170,14 +199,15 @@ NSEvent deltaX / deltaY
 
 | 偏移 | 字段 |
 |---|---|
-| `+0x18` | position |
-| `+0x20` | delta x/y |
-| `+0x28` | scroll x/y |
-| `+0x30` | buttons |
+| `+0x18` / `+0x1c` | position x / y |
+| `+0x20` / `+0x24` | delta x / y |
+| `+0x28` / `+0x2c` | scroll x / y |
+| `+0x30` | buttons（16 位位图） |
+| `+0x32` | 保留（写 0） |
 | `+0x34` | clickCount |
 
-然后 `InputSystem.QueueEvent` 投递。`CADisplayLink` 每帧调用 `Pump()`，
-`Pump` 里 `QueueMouse()` / `QueueKeyboard()` 把累积状态刷给 InputSystem。
+然后 `InputSystem.QueueEvent` 投递。虚拟鼠标由 `EnsureMouse()` 通过
+`InputSystem.AddDevice("Mouse", "NapDesktopMouse", "")` 创建，类型名包含 `Mouse` 才算成功。
 游戏的相机读 `Mouse.current.delta`，于是镜头跟着鼠标转。
 
 ### 4.3 指针锁定
@@ -193,69 +223,92 @@ NSEvent deltaX / deltaY
        释放: CGAssociate(1) + CGDisplayShowCursor
 ```
 
-`DmPointerWants()` 的规则：
+`Il2CppCursorWantsLock()` 的规则（`GcPointerWants()` 直接返回它）：
 
 ```cpp
-(!gIn.visible || gIn.lockState == 1) ? 锁定 : 释放
+Il2CppCursorWantsLock()   // (!visible || lockState == Locked) ? 锁定 : 释放
 ```
 
-锁定后系统指针被冻结，但 NSEvent 的 delta 仍持续进入 `sDx/sDy`，所以镜头能一直转；
-释放后光标恢复，可以点 UI。失焦时核心释放锁，并回调 `DmReleaseMouse()` 清掉注入状态；
-回焦时回调 `DmQueryEngineCursor()` 用引擎 Cursor 状态刷新 `gIn`，再重新同步。
+锁定后系统指针被冻结，但 NSEvent 的 delta 仍持续进入 `gDx/gDy`，所以镜头能一直转；
+释放后光标恢复，可以点 UI。失焦时核心释放锁，并回调 `GcPointerLost()` 清掉注入状态；
+回焦时回调 `GcPointerGained()` 清 delta 并置中（不再从引擎刷新，避免旧值把锁解掉），
+再重新同步。每次核心同步后 `ZzzAfterCursorSync()` 把 `gPosX/gPosY` 置中。
 
 ### 4.4 鼠标位置
 
-`DmSendEvent` 对每个事件取 `locationInWindow`，用**内容区**（`contentView.bounds`，
-不含 28 点标题栏）归一化后调用 `DmOnNSEventPos()`；后者按 `Screen` 像素换算成渲染坐标，
-写进 `sPosX/sPosY`，再由 `QueueMouse` 写进 StateEvent `+0x18`。
+`UpdatePosFromCursor()` 取 `CGEventCreate(NULL)` 的系统光标坐标，按窗口的
+**内容区**（`contentLayoutRect`，不含 28 点标题栏）归一化，再按 `Screen` 像素换算成渲染坐标，
+写进 `gPosX/gPosY`（并置 `sDirty`）。鼠标移动/点击事件、未锁定时的 16ms 定时泵都会调用它，
+再由 `QueueMouse` 写进 StateEvent `+0x18`。
+
+未锁定时 `ReapplyKeys()` 每 16ms 也会主动调 `UpdatePosFromCursor()`：鼠标静止就没有 NSEvent，
+光靠事件会把位置停在旧值，游戏那边（轮盘等 UI）会因为收不到新 position 而丢掉高亮。
 
 > 不要用窗口 `frame` 归一化：`frame` 高 859、内容区只有 831，按 `frame` 算会让指针
 > 越靠上越偏下（顶部约差 70 像素）。
 
 ### 4.5 点击事件与触摸
 
-按键事件（`leftMouseDown/Up` 等）注入虚拟鼠标后**不再交给系统**（`consumed = 1`），
-这样 Catalyst 不会把这次点击再合成成 UITouch，避免“按下走触摸、命中走鼠标指针”
-两套坐标打架。
+左键在**指针锁定**（3D 场景）时注入虚拟鼠标并吞掉事件（`return nil`），未锁定（UI）时只更新位置、
+事件直接放行，让系统合成 UITouch —— 否则同一次点击会同时走两条通道。右/中键无条件注入虚拟鼠标并吞掉。
 
-唯一例外：**指针不在游戏内容区**（标题栏、边框）时事件原样交回 AppKit，
-否则关闭/最小化/最大化/全屏按钮和拖动窗口都会失灵。
+吞放成对：按下被吞过才吞抬起，避免系统收不到抬起导致触摸卡在按下。
+
+监视器在**前台且有 keyWindow** 的门控通过后才会处理这些事件；窗口没有 `keyWindow`（例如只
+点了标题栏、窗口不是 key）时事件原样交回 AppKit。
 
 ## 5. 滚轮
 
-`DmSendEvent` 的 `scrollWheel` 分支：
+监视器的 `scrollWheel` 分支：
 
 ```text
 precise ? 3.0 : 120.0
-  -> DmOnNSEventScroll(sx * f, sy * f)
+  -> gScrollX += sx * f; gScrollY += sy * f
+  -> sDirty = 1; 立即 QueueMouse()
 ```
 
-`DmOnNSEventScroll` 同时写两条通路：
+`QueueMouse()` 把累计值写进 InputSystem `StateEvent +0x28/+0x2c`，投递后清零；
+legacy `get_mouseScrollDelta` hook 返回 `(gScrollX, gScrollY)` 并清零，
+`GetAxis("Mouse ScrollWheel"/"MouseAxis3")` 返回 `gScrollY / 120.f`。
 
-1. `sScrollX/sScrollY` -> InputSystem `StateEvent +0x28`；
-2. `DmInputScroll()` -> legacy `gIn.scrollX/scrollY` -> `Input.mouseScrollDelta`。
-
-滚轮事件会被吞掉（`consumed=1`），不再交给系统，避免重复滚动。
+滚轮事件会被吞掉（`return nil`），不再交给系统，避免重复滚动。
 
 ## 6. legacy Input / Cursor hooks
 
-`DmInputInit()` 安装 15 个 hook：
+`Install()` 通过 icall 槽位安装 5 个 hook：
 
 ```text
-Input: GetKeyDown / GetKeyUp / GetKey
+Input: GetAxis / GetAxisRaw
        get_mousePresent / get_mousePosition / get_mouseScrollDelta
-       GetMouseButton / GetMouseButtonDown / GetMouseButtonUp
-       GetAxis / GetAxisRaw
-Cursor: set_visible / get_visible / get_lockState / set_lockState
 ```
 
-- `get_mousePosition` 返回 `gIn.posX/posY`；
-- `get_mouseScrollDelta` 返回 `gIn.scrollX/scrollY` 并清零；
-- `GetMouseButton*` 读 `gIn.btn/btnDown/btnUp`；
-- `GetAxis("Horizontal"/"Vertical")` 由 `gIn.key` 合成；
-- `Cursor.set_visible/set_lockState` 由核心的 Cursor 状态层接管后驱动同步。
+- `get_mousePosition` 返回 `gPosX/gPosY`；
+- `get_mouseScrollDelta` 返回 `gScrollX/gScrollY` 并清零；
+- `GetAxis("Horizontal"/"Vertical")` 由 `gHeld` 合成；
+- 未命中的轴转发回原实现（`orig_getAxis` / `orig_getAxisRaw`）；
+- `get_mousePresent` 始终返回 `true`。
 
-## 7. 启动日志与排查
+`Cursor` 的 4 个方法（`set_visible/get_visible/get_lockState/set_lockState`）不在上面这 5 个里，
+由核心的 `Il2CppCursorInstall()` 接管（`deferSync=1`，同一次状态切换里的多个 setter 合并成一次同步），
+安装失败会直接报错并放弃本次 `Install()`。
+
+## 7. 渲染分辨率（RenderScaleTrace.mm）
+
+[RenderScaleTrace.mm](RenderScaleTrace.mm) 做两件事：
+
+1. **`renderScale` 倍率 ×2**：hook `Unity.RenderPipelines.Universal.Runtime.dll` 的
+   `UniversalRenderPipelineAsset.set_renderScale`（按名字解析），把游戏传入的倍率乘以
+   `DM_RS_MULT = 2.0f` 后再交给原函数（`DM_RS_SCALE_ENABLE 1`）。
+   3840×2160 屏幕下低/中/高各档渲染分辨率被放大一倍。
+2. **`RTUnit*` 渲染目标放大**：有些界面（ESC 角色界面、主界面背景 3D 等）用自己的
+   `RenderTexture`，名字里写死尺寸（`RTUnit<N>,*_<宽>x<高>_ARGB32`），不经过
+   `set_renderScale`。`DmResizeSceneTargets()` 每 0.25 秒扫一遍所有相机的
+   `targetTexture`，名字以 `RTUnit` 开头、且宽高仍等于名字里的原始值，就
+   `Release → set_width/set_height ×2 → Create` 重建（重建后宽高与目标不符时日志会标 `(失败,已回滚)`）。
+
+启动时延后 10 秒才启用 0.25s 扫描，避免干扰游戏自己的初始化。
+
+## 8. 启动日志与排查
 
 > 正式版默认关闭日志；需要日志时在 `src/runtime.h` 取消 `// #define DM_ENABLE_LOG 1` 注释并重新编译。
 
@@ -264,17 +317,26 @@ Cursor: set_visible / get_visible / get_lockState / set_lockState
 ```text
 zzz: 绝区零入口已启用
 zzz: PC UI 初始化
-ui: IsShowOnUIInner 补丁...
-ui: 键盘绑定 ... b.ne -> b
+ui: IsShowOnUIInner 补丁(体内+0x.../0x...) -> ...
+ui: 键盘按键绑定 0x...: 54000181 -> 1400000c (b.ne -> b)
 ui: 结果 IsShowOnUIInner=1 KeyboardBinding=1
-hook: GetKeyDown             ok slot=...
+zzin: 绝区零输入初始化
+zzin: hook GetAxis                ok slot=... orig=... (...)
+zzin: hook GetAxisRaw             ok slot=... orig=... (...)
+zzin: hook get_mousePresent       ok slot=... orig=... (...)
+zzin: hook get_mousePosition      ok slot=... orig=... (...)
+zzin: hook get_mouseScrollDelta   ok slot=... orig=... (...)
+cursor: hook set_visible    icall slot=... orig=... (...)
 ...
-input: 挂钩完成 15 个
+isys: il2cpp 已就绪 (Screen.width=...)
+isys: InputSystem 已就绪
 isys: 虚拟鼠标就绪 ...
 isys: 虚拟键盘就绪 ...
-isys: 帧回调泵已启动 (CADisplayLink)
+zzin: NSEvent monitor 已安装
 ptr: 通用指针锁定已安装
-boot: ok
+zzin: 安装完成 hooks=5
+rstr: setter hook ok
+rt: 角色场景渲染目标放大已启动 (x2)
 ```
 
 常见失败：
@@ -282,20 +344,23 @@ boot: ok
 | 日志 | 含义 |
 |---|---|
 | `ui: IsShowOnUIInner 体内 tbnz 不足 6 条` / `分支结构不符` | 方法体结构变了，检查 A/B 序号与目标关系 |
-| `ui: 键盘绑定特征码未命中` | UnityFramework 文件特征变了 |
-| `hook: ... 找不到 icall 槽位` | `gIl2CppFw` 镜像为空或方法形状变化 |
-| `isys: AddDevice 第 n 次为空` | InputSystem 还没就绪，帧泵会重试 |
+| `ui: 键盘按键绑定特征码未命中` | UnityFramework 文件特征变了 |
+| `zzin: hook ... 找不到 icall 槽位` | `gIl2CppFw` 镜像为空或方法形状变化 |
+| `isys: AddDevice Mouse 第 n 次为空` | InputSystem 还没就绪，帧泵会重试 |
 | `isys: 格式不符` | StateEvent 布局不是预期的 `MOUS` |
+| `zzin: Cursor 状态层安装失败` | 核心 Cursor 层没装齐，本次 `Install()` 失败并重试 |
 
-## 8. 已知边界
+## 9. 已知边界
 
 - PC UI 靠方法体内特征 + 文件特征码，换版本可能需要更新特征；
 - 键盘映射表 `kMacKeys[128]` 是固定表，新增键位需要补；
-- legacy 鼠标轴 `Input.GetAxis("Mouse X/Y")` 目前返回 0，因为 ZZZ 主路径走 InputSystem；
-  如果以后发现某条 legacy 路径需要鼠标轴，可以在 `DmOnNSEvent` 里同时写 `gIn.dx/dy`；
+- 鼠标轴 `GetAxis("Mouse X/Y")`：`Mouse X` / `MouseAxis1` 返回 `gDx`，`Mouse Y` / `MouseAxis2`
+  返回 `-gDy`；滚轮轴返回 `gScrollY / 120`；`gDx/gDy` 没有 50ms 过期，只在失焦/回焦时清零；
+- 当前代码里**没有** `DmInputSetKey()`，legacy 键盘也没有 `GetKey` 系列 hook；
+  legacy 键盘状态只通过 `gHeld` 被 `Horizontal/Vertical` 轴间接使用；
 - InputSystem 设备名是 `NapDesktopMouse` / `NapDesktopKeyboard`，是字符串不是函数命名；
 - 指针锁定/显示隐藏/焦点处理只在 `il2cpp_Core.mm`，本目录只提供 `want` 和回调；
-- 点击只走虚拟鼠标（按键事件不放行、系统不合成触摸）。如果虚拟鼠标设备没建出来，
-  UI 会点不动——日志里先确认 `isys: 虚拟鼠标就绪`；
+- 点击在**指针锁定**时只走虚拟鼠标（事件被吞，系统不合成触摸）；未锁定时放行给系统合成触摸。
+  如果虚拟鼠标设备没建出来，锁定时会点不动——日志里先确认 `isys: 虚拟鼠标就绪`；
 - 进全屏后游戏画面不放大、右侧/下方出现白边，是 PlayCover 的窗口尺寸与 UIKit 视图
   不同步（本目录不改窗口/视图尺寸），与本 dylib 无关。
