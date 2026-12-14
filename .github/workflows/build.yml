@@ -24,7 +24,7 @@ jobs:
     name: Build dylib
     # 必须用 macOS runner: 构建目标是 Mac Catalyst (arm64-apple-ios15.0-macabi),
     # 需要 Xcode 自带的 iOSSupport 框架, Linux/Windows runner 都做不了。
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
