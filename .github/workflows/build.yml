@@ -1,0 +1,65 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - '**.md'
+      - 'img/**'
+      - '.github/**'
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一分支的旧构建自动取消, 避免排队。
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build dylib
+    # 必须用 macOS runner: 构建目标是 Mac Catalyst (arm64-apple-ios15.0-macabi),
+    # 需要 Xcode 自带的 iOSSupport 框架, Linux/Windows runner 都做不了。
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Select Xcode
+        run: |
+          # 选一个带 iOS 17+ SDK 的 Xcode, 保证 iOSSupport 框架齐全。
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Show toolchain
+        run: |
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk macosx --show-sdk-version
+          sw_vers
+
+      - name: Build
+        run: |
+          chmod +x build.sh src/vendor/build_dobby.sh
+          ./build.sh
+
+      - name: Verify artifact
+        run: |
+          file libUnityDesktopModeSkeleton.dylib
+          lipo -info libUnityDesktopModeSkeleton.dylib || true
+          codesign -dv libUnityDesktopModeSkeleton.dylib 2>&1 || true
+          ls -l libUnityDesktopModeSkeleton.dylib
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnityDesktopModeSkeleton-${{ github.sha }}
+          path: libUnityDesktopModeSkeleton.dylib
+          if-no-files-found: error
+          retention-days: 30
