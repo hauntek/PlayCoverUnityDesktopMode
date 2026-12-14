@@ -1,6 +1,6 @@
 //
 //   - InputSystem 虚拟 FastKeyboard / FastMouse (StateEvent + QueueEvent)
-//   - Input.GetAxis/GetAxisRaw -> 鼠标视角 (MouseAxis1/2/3, Mouse X/Y/ScrollWheel)
+//   - Input.GetAxis/GetAxisRaw -> 键盘轴 (Horizontal/Vertical)
 //   - Input.get_mouseScrollDelta hook -> legacy mouseScrollDelta
 //   - Cursor.* 只更新可见/锁定状态; 锁定/显示/失焦/回焦由 il2cpp_Core 统一处理
 //   - NSEvent 本地监视器: 移动/按键/滚轮/修饰键
@@ -22,7 +22,6 @@ static Il2CppImage gInImg;
 static uint8_t gHeld[512];
 
 static float gDx, gDy, gPosX, gPosY, gScrollX, gScrollY;
-static double gDeadline;
 static int gSW, gSH;
 static float gScaleX = 1.f, gScaleY = 1.f;
 static int gScaleReady;
@@ -250,9 +249,6 @@ static float AxisValueEx(void *nameObj, int raw) {
             const float v = (float)(gHeld['w'] - gHeld['s']);
             return raw ? (v > 0 ? 1.f : v < 0 ? -1.f : 0.f) : v;
         }
-        if (!strcmp(nm, "Mouse X") || !strcmp(nm, "MouseAxis1")) return gDx;
-        if (!strcmp(nm, "Mouse Y") || !strcmp(nm, "MouseAxis2")) return -gDy;
-        if (!strcmp(nm, "Mouse ScrollWheel") || !strcmp(nm, "MouseAxis3")) return gScrollY / 120.f;
     }
     // 未命中的轴转发回原实现.
     if (raw) return orig_getAxisRaw ? orig_getAxisRaw(nameObj) : 0.f;
@@ -424,7 +420,7 @@ static void ReapplyKeys(void) {
     EnsureKeyboard();
 
     // 不做 CGEventSourceKeyState 物理校验, 键保持到 keyUp/失焦.
-    // 定时器只负责: 失焦时清空状态, 以及鼠标 delta 的 50ms 过期.
+    // 定时器只负责: 失焦时清空状态, 指针未锁定时刷新鼠标位置并投递.
     // 只有 app 真的退到后台才清键(失焦兜底); 窗口暂时不是 key 不代表不能输入,
     // 否则按住的方向键会被这个 16ms 定时器反复清掉.
     if (!AppActive()) {
@@ -434,7 +430,6 @@ static void ReapplyKeys(void) {
         gDx = gDy = 0;
         return;
     }
-    if (CACurrentMediaTime() > gDeadline) { gDx = gDy = 0; }
     // 指针未锁定时主动刷新位置: 鼠标静止就没有 NSEvent, 光靠事件会把位置停在旧值,
     // 游戏那边(轮盘等 UI)会因为收不到新 position 而丢掉高亮.
     if (!Il2CppPointerIsLocked()) UpdatePosFromCursor();
