@@ -268,8 +268,7 @@ precise ? 3.0 : 120.0
 ```
 
 `QueueMouse()` 把累计值写进 InputSystem `StateEvent +0x28/+0x2c`，投递后清零；
-legacy `get_mouseScrollDelta` hook 返回 `(gScrollX, gScrollY)` 并清零，
-`GetAxis("Mouse ScrollWheel"/"MouseAxis3")` 返回 `gScrollY / 120.f`。
+legacy `get_mouseScrollDelta` hook 返回 `(gScrollX, gScrollY)` 并清零。
 
 滚轮事件会被吞掉（`return nil`），不再交给系统，避免重复滚动。
 
@@ -354,8 +353,8 @@ rt: 角色场景渲染目标放大已启动 (x2)
 
 - PC UI 靠方法体内特征 + 文件特征码，换版本可能需要更新特征；
 - 键盘映射表 `kMacKeys[128]` 是固定表，新增键位需要补；
-- 鼠标轴 `GetAxis("Mouse X/Y")`：`Mouse X` / `MouseAxis1` 返回 `gDx`，`Mouse Y` / `MouseAxis2`
-  返回 `-gDy`；滚轮轴返回 `gScrollY / 120`；`gDx/gDy` 没有 50ms 过期，只在失焦/回焦时清零；
+- legacy `GetAxis` 只处理 `Horizontal`/`Vertical`；鼠标视角/滚轮走 InputSystem 的
+  `Mouse.current`（虚拟 `FastMouse` 的 delta/scroll）；`gDx/gDy` 由 `QueueMouse()` 消费后立即清零；
 - 当前代码里**没有** `DmInputSetKey()`，legacy 键盘也没有 `GetKey` 系列 hook；
   legacy 键盘状态只通过 `gHeld` 被 `Horizontal/Vertical` 轴间接使用；
 - InputSystem 设备名是 `NapDesktopMouse` / `NapDesktopKeyboard`，是字符串不是函数命名；
