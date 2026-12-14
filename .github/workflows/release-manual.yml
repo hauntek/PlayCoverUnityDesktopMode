@@ -1,0 +1,189 @@
+name: Manual Release
+
+# 手动填版本号 -> 构建 -> 打 tag -> 发布 Release。
+# 版本号会写成 tag "v<版本号>"(例如输入 1.2.0 得到 v1.2.0)。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号 (如 1.2.0, 可带 v 前缀)'
+        required: true
+        type: string
+      prerelease:
+        description: '标记为预发布 (Pre-release)'
+        required: false
+        type: boolean
+        default: false
+      draft:
+        description: '保存为草稿(不立即公开)'
+        required: false
+        type: boolean
+        default: false
+      notes:
+        description: '更新说明, 留空自动生成'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and release
+    runs-on: macos-14
+    steps:
+      - name: Normalize version
+        id: ver
+        env:
+          RAW: ${{ inputs.version }}
+        run: |
+          v="$RAW"
+          # 去掉首尾空白和可选的 v 前缀, 只保留 数字.数字.数字[-预发布标识]
+          v="$(printf '%s' "$v" | tr -d '[:space:]')"
+          v="${v#v}"
+          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::版本号格式不对: '$RAW'。应形如 1.2.0 或 1.2.0-beta.1"
+            exit 1
+          fi
+          echo "clean=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          echo "版本: v$v"
+
+      - name: Check tag does not exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          # git ls-remote: 0=找到, 2=查询成功但没有, 其他=查询本身失败。
+          # 必须区分"没有这个 tag"和"查询出错", 否则网络问题会被当成 tag 可用。
+          set +e
+          out="$(git ls-remote --exit-code --tags "https://github.com/$REPO.git" "refs/tags/$TAG" 2>&1)"
+          rc=$?
+          set -e
+          case "$rc" in
+            0) echo "::error::tag $TAG 已存在, 换个版本号或先删除该 tag"; exit 1 ;;
+            2) echo "tag $TAG 可用" ;;
+            *) echo "::error::查询远端 tag 失败 (rc=$rc): $out"; exit 1 ;;
+          esac
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Build
+        run: |
+          chmod +x build.sh src/vendor/build_dobby.sh
+          ./build.sh
+
+      - name: Verify artifact
+        run: |
+          file libUnityDesktopModeSkeleton.dylib
+          lipo -info libUnityDesktopModeSkeleton.dylib || true
+          codesign -dv libUnityDesktopModeSkeleton.dylib 2>&1 || true
+          test -s libUnityDesktopModeSkeleton.dylib
+
+      # 产物名字里带版本号, 下载后一眼能看出是哪个版本。
+      - name: Name artifact
+        id: pack
+        run: |
+          v="${{ steps.ver.outputs.clean }}"
+          out="libUnityDesktopModeSkeleton-v${v}.dylib"
+          cp libUnityDesktopModeSkeleton.dylib "$out"
+          shasum -a 256 "$out" | tee SHA256SUMS.txt
+          echo "file=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Create tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TAG"
+          # 用 gh 配置的凭据推送, 不把 token 拼进 URL(避免出现在错误输出里)。
+          gh auth setup-git
+          git push origin "$TAG"
+
+      - name: Compose release notes
+        id: notes
+        env:
+          USER_NOTES: ${{ inputs.notes }}
+          VERSION: ${{ steps.ver.outputs.clean }}
+          SHA: ${{ github.sha }}
+        run: |
+          {
+            if [ -n "$USER_NOTES" ]; then
+              printf '%s\n\n' "$USER_NOTES"
+            else
+              printf '## %s\n\n' "v$VERSION"
+            fi
+            printf '构建提交: `%s`\n\n' "$SHA"
+            printf '### 安装\n\n'
+            printf '1. PlayCover 4.0.0 或更高版本, 选中游戏;\n'
+            printf '2. 设置 → 键盘映射 → 关闭键盘映射布局;\n'
+            printf '3. 设置 → 图像设置 → 选择iOS机型 → iPad Pro (13-inch) (7th gen) | M4 | 8GB;\n'
+            printf '4. 设置 → 杂项 → 添加自定义 dylib → 选本页下载的 dylib;\n'
+            printf '5. 启动游戏。\n\n'
+            printf '支持: 原神 6.7.0 ~ 7.2.0, 绝区零 2.8.0 ~ 3.4.0。\n'
+          } > RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.clean }}
+          FILE: ${{ steps.pack.outputs.file }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          args=(
+            "$TAG"
+            "$FILE"
+            SHA256SUMS.txt
+            --title "v$VERSION"
+            --notes-file RELEASE_NOTES.md
+          )
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
+          if [ "$DRAFT"      = "true" ]; then args+=(--draft); fi
+          gh release create "${args[@]}"
+
+      # tag 已推送但建 Release 失败时, 把 tag 收回来, 免得下次同版本号被"已存在"挡住。
+      - name: Roll back tag on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          # 只在 tag 已经推上去、但 Release 没建出来时回滚。
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release 已存在, 无需回滚 tag"
+            exit 0
+          fi
+          if git ls-remote --exit-code --tags "https://github.com/$REPO.git" "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "回滚 tag $TAG"
+            git push origin --delete "$TAG" || true
+          else
+            echo "tag $TAG 未推送, 无需回滚"
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo "### 发布 v${{ steps.ver.outputs.clean }}"
+            echo ""
+            echo "- tag: \`${{ steps.ver.outputs.tag }}\`"
+            echo "- 文件: \`${{ steps.pack.outputs.file }}\`"
+            echo "- 预发布: \`${{ inputs.prerelease }}\` / 草稿: \`${{ inputs.draft }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
