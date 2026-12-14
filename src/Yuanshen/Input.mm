@@ -1,4 +1,3 @@
-// 原神键鼠: 移植 PlayCoverGenshinDesktopMode/GenshinDesktopMode.mm 的输入栈.
 //
 //   - Rewired.Data.ConfigVars 5 个平台开关 -> false
 //   - UnityInputState (+0x68/+0x88/+0xa8) 写键盘/鼠标键
