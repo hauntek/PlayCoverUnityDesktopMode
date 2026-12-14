@@ -71,7 +71,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: UnityDesktopModeSkeleton-manual-${{ github.run_number }}
+          name: UnityDesktopModeSkeleton
           path: libUnityDesktopModeSkeleton.dylib
           if-no-files-found: error
           retention-days: ${{ inputs.retention_days }}
