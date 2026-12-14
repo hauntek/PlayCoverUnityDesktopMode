@@ -20,7 +20,7 @@ permissions:
 jobs:
   build:
     name: Manual build
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Resolve ref
         id: ref
