@@ -122,20 +122,33 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           {
+            cat <<'USAGE'
+          ## 游戏内使用（PlayCover 4.0.0+）
+
+          实际使用时不要手动塞进 app，直接用 **PlayCover 4.0.0 或更高版本** 的自定义 dylib 注入：
+
+          1. 打开 PlayCover，选中要注入的游戏；
+          2. 进入 **设置 → 键盘映射 → 关闭键盘映射布局**；
+          3. 进入 **设置 → 图像设置 → 选择iOS机型 → iPad Pro (13-inch) (7th gen) | M4 | 8GB**；
+          4. 进入 **设置 → 杂项 → 添加自定义 dylib**；
+          5. 选择 `libUnityDesktopModeSkeleton-v__VERSION__.dylib`（本页下载）；
+          6. 启动游戏。
+
+          PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
+
+          > 不要同时把 dylib 复制到游戏的 `Frameworks/UserPlugins/`，否则会和
+          > PlayCover 自定义 dylib 重复加载。之前手动放过副本的，先删除 app 内的副本。
+          USAGE
+            printf '\n## 更新日记\n\n'
             if [ -n "$USER_NOTES" ]; then
               printf '%s\n\n' "$USER_NOTES"
             else
-              printf '## %s\n\n' "v$VERSION"
+              printf 'v%s\n\n' "$VERSION"
             fi
-            printf '构建提交: `%s`\n\n' "$SHA"
-            printf '### 安装\n\n'
-            printf '1. PlayCover 4.0.0 或更高版本, 选中游戏;\n'
-            printf '2. 设置 → 键盘映射 → 关闭键盘映射布局;\n'
-            printf '3. 设置 → 图像设置 → 选择iOS机型 → iPad Pro (13-inch) (7th gen) | M4 | 8GB;\n'
-            printf '4. 设置 → 杂项 → 添加自定义 dylib → 选本页下载的 dylib;\n'
-            printf '5. 启动游戏。\n\n'
-            printf '支持: 原神 6.7.0 ~ 7.2.0, 绝区零 2.8.0 ~ 3.4.0。\n'
-          } > RELEASE_NOTES.md
+            printf '构建提交: `%s`\n' "$SHA"
+          } > /tmp/release_notes.raw
+          # 把 heredoc 里的占位符换成实际版本号
+          sed "s/__VERSION__/$VERSION/g" /tmp/release_notes.raw > RELEASE_NOTES.md
           cat RELEASE_NOTES.md
 
       - name: Create release
