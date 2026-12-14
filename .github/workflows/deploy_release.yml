@@ -1,4 +1,4 @@
-name: Manual Release
+name: Deploy Release
 
 # 手动填版本号 -> 构建 -> 打 tag -> 发布 Release。
 # 版本号会写成 tag "v<版本号>"(例如输入 1.2.0 得到 v1.2.0)。
