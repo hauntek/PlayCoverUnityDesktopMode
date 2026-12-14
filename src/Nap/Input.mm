@@ -59,8 +59,6 @@ static const char *StrChars(void *s, char *buf, size_t n) {
 // 绝区零走 InputSystem: 键鼠状态通过 StateEvent 投递给虚拟 FastKeyboard / FastMouse.
 static void *gClsIS, *gClsSE, *gMouseDev, *gKbDev;
 static uint8_t gKbBits[96];              // InputSystem 键盘状态位图
-static volatile int sKbDirty;
-static uint8_t gSwallowedOld[8];
 static int gTries, gKbTries;
 static volatile int sDirty;
 static uint16_t sButtons, sClickCount;
@@ -203,7 +201,6 @@ static void QueueKeyboard(void) {
     memcpy((uint8_t *)ev + 0x18, gKbBits, 85);
     void *v[1] = { &ev };
     Invoke(&gQueue, NULL, v);
-    sKbDirty = 0;
 }
 
 static void EnsureKeyboard(void) {
@@ -335,7 +332,6 @@ static void WriteKeyState(int key, bool pressed) {
     if (idx <= 0) { static int n; if (n++ < 8) DmLog("isys: 键 %d 无映射", key); return; }
     if (pressed) gKbBits[idx >> 3] |= (uint8_t)(1u << (idx & 7));
     else         gKbBits[idx >> 3] &= (uint8_t)~(1u << (idx & 7));
-    sKbDirty = 1;
 }
 
 static void SendKey(int code, bool down) {
