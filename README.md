@@ -113,7 +113,7 @@ UnityDesktopModeSkeleton/
     └── vendor/
         ├── build_dobby.sh     # 把 Dobby 编成 .build/libdobby.a
         ├── THIRD-PARTY-NOTICES.md
-        └── dobby/             # Dobby 源码(裁剪到 arm64/Mach-O/Catalyst)
+        └── dobby/             # Dobby 源码(裁剪到 arm64/Mach-O/macOS/iOS)
 ```
 
 ## 编译
@@ -159,8 +159,8 @@ Dobby 只在“方法没有 icall 槽位”时使用（原神这类静态链接�
 ## 第三方组件
 
 - [Dobby](https://github.com/jmpews/Dobby)（Apache-2.0）：`src/vendor/dobby/`，裁剪到
-  arm64 / Mach-O / Mac Catalyst 所需文件，用于没有 icall 槽位时的 inline hook。
-- [TINYSTL](https://github.com/mendsley/tinystl)（MIT，随 Dobby 带入）。
+  arm64 / Mach-O / macOS / iOS 所需文件（hooker 与 ARM64 重定位重写），用于没有
+  icall 槽位时的 inline hook。
 
 完整声明见 [src/vendor/THIRD-PARTY-NOTICES.md](src/vendor/THIRD-PARTY-NOTICES.md)。
 
