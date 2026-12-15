@@ -159,7 +159,7 @@ Dobby 只在“方法没有 icall 槽位”时使用（原神这类静态链接�
 ## 第三方组件
 
 - [Dobby](https://github.com/jmpews/Dobby)（Apache-2.0）：`src/vendor/dobby/`，裁剪到
-  arm64 / Mach-O / macOS / iOS 所需文件，用于没有icall 槽位时的 inline hook。
+  arm64 / Mach-O / macOS / iOS 所需文件，用于没有 icall 槽位时的 inline hook。
 
 完整声明见 [src/vendor/THIRD-PARTY-NOTICES.md](src/vendor/THIRD-PARTY-NOTICES.md)。
 
