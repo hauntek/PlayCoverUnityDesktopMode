@@ -1012,11 +1012,11 @@ static int Install(void) {
     return 1;
 }
 
-static void DmGcInputRetry(int attempt) {
+static void DmZzzInputRetry(int attempt) {
     if (Install()) return;
     if (attempt >= 60) { DmError("zzin: 重试 %d 次后放弃", attempt); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1ull * NSEC_PER_SEC),
-                   dispatch_get_main_queue(), ^{ DmGcInputRetry(attempt + 1); });
+                   dispatch_get_main_queue(), ^{ DmZzzInputRetry(attempt + 1); });
 }
 
 void DmZzzInputStart(void) {
@@ -1029,5 +1029,5 @@ void DmZzzInputStart(void) {
         return;
     }
     DmLog("zzin: 绝区零输入初始化");
-    DmGcInputRetry(0);
+    DmZzzInputRetry(0);
 }
