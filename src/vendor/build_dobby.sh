@@ -10,8 +10,7 @@ output="$3"
 mkdir -p "$output"
 
 target=arm64-apple-ios15.0-macabi
-includes=(-I"$dobby/include" -I"$dobby/src" -I"$dobby/third_party/xdl"
-          -I"$dobby/third_party/keystone/include")
+includes=(-I"$dobby/include" -I"$dobby/src")
 common=(-target "$target" -isysroot "$sdk" -iframework "$support" -O2 -w)
 
 sources=(
