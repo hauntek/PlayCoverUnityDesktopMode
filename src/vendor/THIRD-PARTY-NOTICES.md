@@ -7,22 +7,25 @@ build and keep their own licenses.
 ## Dobby
 
 - Location: `src/vendor/dobby/`
-- Upstream: https://github.com/jmpews/Dobby
+- Upstream: https://github.com/jmpews/Dobby (vendored copy derived from the
+  Dobby v2 fork, `dobby-main`)
 - License: Apache License 2.0 (see `src/vendor/dobby/LICENSE`)
-- Modification: the vendored copy is trimmed to the arm64 / Mach-O / Mac Catalyst
-  files this project needs (arm, x86, x64, Windows, Linux, kernel-mode and unused
-  plugins were removed). No source logic was changed.
-
-## TINYSTL
-
-- Location: `src/vendor/dobby/external/TINYSTL/`
-- Upstream: https://github.com/mendsley/tinystl
-- Author: Matthew Endsley (2012-2018)
-- License: MIT, stated in the header of each file.
+- Modification: the vendored copy is trimmed to the ARM64 / Mach-O / macOS / iOS
+  files this project needs (arm, x86, x64, Windows, Linux, Android-only and
+  unused modules were removed). The hooker was rewritten for ARM64/Darwin:
+  - `Hooker::Hook` rewrites the 16-byte function head to
+    `ldr x16, #8 ; br x16 ; .quad target` and builds a trampoline.
+  - `RelocateArm64` fully absolutizes every PC-relative instruction
+    (B/BL, B.cond, CBZ/CBNZ, TBZ/TBNZ, ADR, ADRP, LDR literal, PRFM literal)
+    so the trampoline can live anywhere.
+  - Code pages are written with `vm_protect(..., VM_PROT_COPY)` because
+    macOS/iOS reject `mprotect(PROT_WRITE)` on signed code pages.
+  - `Hooker::Unhook` restores the saved original head.
 
 ## Relationship to this project's license
 
-Apache-2.0 and MIT components are combined with GPL-3.0 code; the combined work is
-distributed under GPL-3.0, and the notices above are kept as required by those
-licenses. Rebuilding or redistributing this project must preserve this file, the
-GPL-3.0 LICENSE and the license texts under `src/vendor/dobby/`.
+The Apache-2.0 Dobby code is combined with this project's GPL-3.0 code; the
+combined work is distributed under GPL-3.0, and the notice above is kept as
+required by the Apache-2.0 license. Rebuilding or redistributing this project
+must preserve this file, the GPL-3.0 `LICENSE` and
+`src/vendor/dobby/LICENSE`.
