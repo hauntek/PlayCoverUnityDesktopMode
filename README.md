@@ -101,13 +101,13 @@ UnityDesktopModeSkeleton/
     ├── Yuanshen/
     │   ├── runtime.mm         # 原神入口
     │   ├── UI.mm              # 原神 PC UI
-    │   ├── Input.mm           # 原神键鼠/滚轮/指针策略
+    │   ├── Input.mm           # 原神键鼠/滚轮/指针策略 + 鼠标图案
     │   ├── RenderScaleTrace.mm# 原神渲染精度改写
     │   └── README.md
     ├── Nap/
     │   ├── runtime.mm         # 绝区零入口
     │   ├── UI.mm              # 绝区零 PC UI
-    │   ├── Input.mm           # 绝区零输入
+    │   ├── Input.mm           # 绝区零键鼠/滚轮/指针策略 + 鼠标图案
     │   ├── RenderScaleTrace.mm# 绝区零 renderScale 倍率 + 渲染目标放大
     │   └── README.md
     └── vendor/
