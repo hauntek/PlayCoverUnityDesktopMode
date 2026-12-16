@@ -61,7 +61,7 @@ static void *gClsIS, *gClsSE, *gMouseDev, *gKbDev;
 static uint8_t gKbBits[96];              // InputSystem 键盘状态位图
 static int gTries, gKbTries;
 static volatile int sDirty;
-static uint16_t sButtons, sClickCount;
+static uint16_t sButtons, sBtnDown, sBtnUp, sClickCount;
 
 static Il2CppMethod gAdd3, gFrom, gQueue;
 
@@ -237,6 +237,9 @@ static float (*orig_getAxisRaw)(void *);
 static void (*orig_getMousePresent)(void);
 static void (*orig_getMousePosition)(ZzVec3 *);
 static void (*orig_getMouseScrollDelta)(ZzVec2 *);
+static bool (*orig_getMouseButton)(int32_t);
+static bool (*orig_getMouseButtonDown)(int32_t);
+static bool (*orig_getMouseButtonUp)(int32_t);
 
 // raw=1 表示 GetAxisRaw: 键盘轴取符号, 鼠标位移/滚轮按原始值返回.
 static float AxisValueEx(void *nameObj, int raw) {
@@ -257,6 +260,7 @@ static float AxisValueEx(void *nameObj, int raw) {
 }
 
 static float AxisValue(void *nameObj)    { return AxisValueEx(nameObj, 0); }
+
 static float AxisValueRaw(void *nameObj) { return AxisValueEx(nameObj, 1); }
 
 static bool MousePreRef(void) { return true; }
@@ -269,6 +273,26 @@ static void MouseScrollRef(ZzVec2 *out) {
     if (!out) return;
     out->x = gScrollX; out->y = gScrollY;
     gScrollX = gScrollY = 0;
+}
+
+static bool MouseButtonValue(int32_t button) {
+    if (button < 0 || button > 4) return orig_getMouseButton ? orig_getMouseButton(button) : false;
+    if ((sButtons >> button) & 1) return true;
+    return orig_getMouseButton ? orig_getMouseButton(button) : false;
+}
+
+static bool MouseButtonDownValue(int32_t button) {
+    if (button < 0 || button > 4) return orig_getMouseButtonDown ? orig_getMouseButtonDown(button) : false;
+    const uint16_t bit = (uint16_t)(1u << button);
+    if (sBtnDown & bit) { sBtnDown &= (uint16_t)~bit; return true; }
+    return orig_getMouseButtonDown ? orig_getMouseButtonDown(button) : false;
+}
+
+static bool MouseButtonUpValue(int32_t button) {
+    if (button < 0 || button > 4) return orig_getMouseButtonUp ? orig_getMouseButtonUp(button) : false;
+    const uint16_t bit = (uint16_t)(1u << button);
+    if (sBtnUp & bit) { sBtnUp &= (uint16_t)~bit; return true; }
+    return orig_getMouseButtonUp ? orig_getMouseButtonUp(button) : false;
 }
 
 static void QueueMouse(void) {
@@ -317,7 +341,13 @@ static void SendMouseButton(int btn, bool down) {
     if (!gInputReady) return;
     EnsureMouse();
     const uint16_t bit = (uint16_t)(1u << btn);
-    if (down) sButtons |= bit; else sButtons &= (uint16_t)~bit;
+    if (down) {
+        if (!(sButtons & bit)) sBtnDown |= bit;
+        sButtons |= bit;
+    } else {
+        if (sButtons & bit) sBtnUp |= bit;
+        sButtons &= (uint16_t)~bit;
+    }
     sDirty = 1;
     if (gMouseDev) QueueMouse();
 }
@@ -994,13 +1024,16 @@ static int Install(void) {
     hooks += Hook(input, "get_mousePresent", 0, (void *)(uintptr_t)MousePreRef, (void **)&orig_getMousePresent);
     hooks += Hook(input, "get_mousePosition", 0, (void *)(uintptr_t)MousePosRef, (void **)&orig_getMousePosition);
     hooks += Hook(input, "get_mouseScrollDelta", 0, (void *)(uintptr_t)MouseScrollRef, (void **)&orig_getMouseScrollDelta);
+    hooks += Hook(input, "GetMouseButton", 1, (void *)(uintptr_t)MouseButtonValue, (void **)&orig_getMouseButton);
+    hooks += Hook(input, "GetMouseButtonDown", 1, (void *)(uintptr_t)MouseButtonDownValue, (void **)&orig_getMouseButtonDown);
+    hooks += Hook(input, "GetMouseButtonUp", 1, (void *)(uintptr_t)MouseButtonUpValue, (void **)&orig_getMouseButtonUp);
 
     // 绝区零引擎在独立 UnityFramework 里, Cursor 方法带 icall 槽位.
     if (!Il2CppCursorInstall(1, ZzzAfterCursorSync)) {
         DmError("zzin: Cursor 状态层安装失败");
         return 0;
     }
-    if (hooks < 5) { DmLog("zzin: Input hooks 只装成 %d 个", hooks); return 0; }
+    if (hooks < 8) { DmLog("zzin: Input hooks 只装成 %d 个", hooks); return 0; }
 
     Il2CppTextInputObserve();
     ResolveScreenSize();
