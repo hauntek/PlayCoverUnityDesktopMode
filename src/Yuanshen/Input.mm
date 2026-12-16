@@ -30,16 +30,12 @@ static float gScaleX = 1.f, gScaleY = 1.f;
 static int gScaleReady;
 static uint8_t gSwallowedBtn[8];
 
-static void *SkipBranches(void *p) {
-    for (int i = 0; i < 64 && p; i++) {
-        const uint32_t w = Il2CppInstr((uintptr_t)p);
-        if ((w >> 26) != 5) break;                      // b
-        int32_t imm = (int32_t)(w & 0x03FFFFFFu);
-        if (imm & 0x02000000) imm -= 0x04000000;
-        p = (uint8_t *)p + (intptr_t)imm * 4;
-    }
-    return p;
-}
+extern "C" int DobbyHook(void* address, void* replacement, void** origin);
+
+static float (*orig_getAxis)(void *);
+static float (*orig_getAxisRaw)(void *);
+static void (*orig_getMousePosition)(GcVec3 *);
+static bool (*orig_getMousePresent)(void);
 
 static void *FirstBLTarget(void *p) {
     for (int i = 0; i < 4096; i++) {
@@ -62,32 +58,6 @@ static uintptr_t RealCode(Il2CppMethod m) {
     return (p && Il2CppInText(&gInImg, p, 16)) ? p : 0;
 }
 
-// 16 字节绝对跳转: ldr x16,#8 / br x16 / .quad target
-static int HookAt(uintptr_t real, void *repl) {
-    if (!real || !repl || !Il2CppInText(&gInImg, real, 16)) return 0;
-    const uint32_t w[4] = {
-        0x58000050u, 0xD61F0200u,
-        (uint32_t)(uintptr_t)repl, (uint32_t)((uintptr_t)repl >> 32)
-    };
-    return Il2CppPagePatch((void *)real, w, 4);
-}
-
-static int Hook(void *klass, const char *name, int argc, void *repl) {
-    Il2CppMethod m = { NULL, NULL };
-    if (!Il2CppFindMethod(klass, name, argc, NULL, &m) || !m.info) {
-        DmLog("gcin: 未找到 %s", name);
-        return 0;
-    }
-    const uintptr_t real = RealCode(m);
-    if (!real || !HookAt(real, repl)) {
-        DmError("gcin: hook %s 失败", name);
-        return 0;
-    }
-    DmLog("gcin: hook %s @+0x%lx", name,
-          (unsigned long)(real - (uintptr_t)gInImg.header));
-    return 1;
-}
-
 static int PatchFalse(void *klass, const char *name) {
     Il2CppMethod m = { NULL, NULL };
     if (!Il2CppFindMethod(klass, name, 0, NULL, &m) || !m.info) return 0;
@@ -95,6 +65,24 @@ static int PatchFalse(void *klass, const char *name) {
     if (!real) return 0;
     const uint32_t w[2] = { 0x52800000u, 0xD65F03C0u };  // mov w0,#0 ; ret
     return Il2CppPagePatch((void *)real, w, 2);
+}
+
+static int Hook(void *klass, const char *name, int argc, void *repl, void **origOut) {
+    Il2CppMethod m = { NULL, NULL };
+    if (!Il2CppFindMethod(klass, name, argc, NULL, &m) || !m.info) {
+        DmLog("gcin: 未找到 %s", name);
+        return 0;
+    }
+    const uintptr_t real = RealCode(m);
+    void *origin = NULL;
+    if (!real || DobbyHook((void *)real, repl, &origin) != 0 || !origin) {
+        DmError("gcin: hook %s 失败", name);
+        return 0;
+    }
+    if (origOut) *origOut = origin;
+    DmLog("gcin: hook %s @+0x%lx orig=%p", name,
+          (unsigned long)(real - (uintptr_t)gInImg.header), origin);
+    return 1;
 }
 
 // il2cpp String: length @+0x10, UTF16 chars @+0x14
@@ -115,7 +103,7 @@ static int ResolveState(void) {
     if (!input) return 0;
     Il2CppMethod m = { NULL, NULL };
     if (!Il2CppFindMethod(input, "GetKey", 1, NULL, &m) || !m.info || !m.code) return 0;
-    void *body = SkipBranches(m.code);
+    void *body = (void *)Il2CppFollowBranches((uintptr_t)m.code);
     void *getter = FirstBLTarget(body);
     if (!getter || !Il2CppInText(&gInImg, (uintptr_t)getter, 4)) return 0;
     void *st = ((void *(*)(void))getter)();
@@ -362,26 +350,32 @@ static void UpdatePosFromCursor(void) {
     gPosY = py;
 }
 
-static float AxisValue(void *nameObj, void *method) {
-    (void)method;
+// GetAxis / GetAxisRaw: 鼠标轴用我们的值, 其它轴(手柄摇杆等)转发回原实现.
+static float AxisValueEx(void *nameObj, int raw) {
     char nm[64];
-    if (!StrChars(nameObj, nm, sizeof nm)) return 0.f;
-    const bool live = (CACurrentMediaTime() <= gDeadline);
-    if (!strcmp(nm, "MouseAxis1") || !strcmp(nm, "Mouse X")) return live ? gDx : 0.f;
-    if (!strcmp(nm, "MouseAxis2") || !strcmp(nm, "Mouse Y")) return live ? gDy : 0.f;
-    if (!strcmp(nm, "MouseAxis3") || !strcmp(nm, "Mouse ScrollWheel")) {
-        const float v = gScrollY;
-        gScrollX = gScrollY = 0;
-        return v;
+    if (StrChars(nameObj, nm, sizeof nm)) {
+        const bool live = (CACurrentMediaTime() <= gDeadline);
+        if (!strcmp(nm, "MouseAxis1") || !strcmp(nm, "Mouse X")) return live ? gDx : 0.f;
+        if (!strcmp(nm, "MouseAxis2") || !strcmp(nm, "Mouse Y")) return live ? gDy : 0.f;
+        if (!strcmp(nm, "MouseAxis3") || !strcmp(nm, "Mouse ScrollWheel")) {
+            const float v = gScrollY;
+            gScrollX = gScrollY = 0;
+            return v;
+        }
     }
-    return 0.f;
+    // 未命中的轴转发回原实现.
+    if (raw) return orig_getAxisRaw ? orig_getAxisRaw(nameObj) : 0.f;
+    return orig_getAxis ? orig_getAxis(nameObj) : 0.f;
 }
+static float AxisValue(void *nameObj, void *) { return AxisValueEx(nameObj, 0); }
+
+static float AxisValueRaw(void *nameObj, void *) { return AxisValueEx(nameObj, 1); }
 
 static void MousePosRef(GcVec3 *out) {
     if (out) { out->x = gPosX; out->y = gPosY; out->z = 0.f; }
 }
 
-static bool MousePresent(void *method) { (void)method; return true; }
+static bool MousePreRef(void *) { return true; }
 
 static void InstallInputSource(void) {
     static int installed;
@@ -767,10 +761,10 @@ static int Install(void) {
     if (rewired < 2) { DmError("gcin: Rewired ConfigVars 未就绪 (%d)", rewired); return 0; }
 
     int hooks = 0;
-    hooks += Hook(input, "GetAxis", 1, (void *)(uintptr_t)AxisValue);
-    hooks += Hook(input, "GetAxisRaw", 1, (void *)(uintptr_t)AxisValue);
-    hooks += Hook(input, "INTERNAL_get_mousePosition", 1, (void *)(uintptr_t)MousePosRef);
-    hooks += Hook(input, "get_mousePresent", 0, (void *)(uintptr_t)MousePresent);
+    hooks += Hook(input, "GetAxis", 1, (void *)(uintptr_t)AxisValue, (void **)&orig_getAxis);
+    hooks += Hook(input, "GetAxisRaw", 1, (void *)(uintptr_t)AxisValueRaw, (void **)&orig_getAxisRaw);
+    hooks += Hook(input, "INTERNAL_get_mousePosition", 1, (void *)(uintptr_t)MousePosRef, (void **)&orig_getMousePosition);
+    hooks += Hook(input, "get_mousePresent", 0, (void *)(uintptr_t)MousePreRef, (void **)&orig_getMousePresent);
 
     // 原神引擎静态链接进主程序, Cursor 方法没有 icall 槽位, 通用层会自动退回代码页跳板。
     if (!Il2CppCursorInstall(0, GcAfterCursorSync)) {
