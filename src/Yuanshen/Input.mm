@@ -400,32 +400,33 @@ static void InstallInputSource(void) {
             const long t = ((long(*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"type"));
             switch (t) {
                 case 1: case 2: {
+                    // 只有指针锁定(3D 场景)才写UnityInputState; 未锁定(UI)时直接放行,
+                    // 让系统合成 UITouch, 否则同一次点击会同时走两条通道 -> 穿透到下层 UI.
+                    if (!Il2CppPointerIsLocked()) { UpdatePosFromCursor(); break; }
                     const BOOL down = (t == 1);
-                    if (!Il2CppPointerIsLocked()) UpdatePosFromCursor();
                     SendKey(323, down);
-                    if (down) {
-                        if (Il2CppPointerIsLocked()) { gSwallowedBtn[0] = 1; return nil; }
-                    } else {
-                        // 只有"按下被吞过"才吞抬起; 否则系统会收不到抬起, 触摸卡在按下
-                        if (gSwallowedBtn[0]) { gSwallowedBtn[0] = 0; return nil; }
-                    }
+                    if (down) { gSwallowedBtn[0] = 1; return nil; }
+                    // 只有"按下被吞过"才吞抬起; 否则系统会收不到抬起, 触摸卡在按下
+                    if (gSwallowedBtn[0]) { gSwallowedBtn[0] = 0; return nil; }
                     break;
                 }
                 case 3: case 4: {
+                    if (!Il2CppPointerIsLocked()) { UpdatePosFromCursor(); break; }
                     if (t == 3) {
                         SendKey(324, true);
-                        if (Il2CppPointerIsLocked()) { gSwallowedBtn[1] = 1; return nil; }
-                        break;
+                        gSwallowedBtn[1] = 1;
+                        return nil;
                     }
                     SendKey(324, false);
                     if (gSwallowedBtn[1]) { gSwallowedBtn[1] = 0; return nil; }
                     break;
                 }
                 case 25: case 26: {
+                    if (!Il2CppPointerIsLocked()) { UpdatePosFromCursor(); break; }
                     if (t == 25) {
                         SendKey(325, true);
-                        if (Il2CppPointerIsLocked()) { gSwallowedBtn[2] = 1; return nil; }
-                        break;
+                        gSwallowedBtn[2] = 1;
+                        return nil;
                     }
                     SendKey(325, false);
                     if (gSwallowedBtn[2]) { gSwallowedBtn[2] = 0; return nil; }
