@@ -411,7 +411,6 @@ static void InstallInputSource(void) {
                     break;
                 }
                 case 3: case 4: {
-                    if (!Il2CppPointerIsLocked()) { UpdatePosFromCursor(); break; }
                     if (t == 3) {
                         SendKey(324, true);
                         gSwallowedBtn[1] = 1;
@@ -419,10 +418,9 @@ static void InstallInputSource(void) {
                     }
                     SendKey(324, false);
                     if (gSwallowedBtn[1]) { gSwallowedBtn[1] = 0; return nil; }
-                    break;
+                    return nil;
                 }
                 case 25: case 26: {
-                    if (!Il2CppPointerIsLocked()) { UpdatePosFromCursor(); break; }
                     if (t == 25) {
                         SendKey(325, true);
                         gSwallowedBtn[2] = 1;
@@ -430,7 +428,7 @@ static void InstallInputSource(void) {
                     }
                     SendKey(325, false);
                     if (gSwallowedBtn[2]) { gSwallowedBtn[2] = 0; return nil; }
-                    break;
+                    return nil;
                 }
                 case 22: {
                     const float sdx = (float)EvDouble(ev, @"scrollingDeltaX");
