@@ -367,6 +367,7 @@ static float AxisValueEx(void *nameObj, int raw) {
     if (raw) return orig_getAxisRaw ? orig_getAxisRaw(nameObj) : 0.f;
     return orig_getAxis ? orig_getAxis(nameObj) : 0.f;
 }
+
 static float AxisValue(void *nameObj, void *) { return AxisValueEx(nameObj, 0); }
 
 static float AxisValueRaw(void *nameObj, void *) { return AxisValueEx(nameObj, 1); }
