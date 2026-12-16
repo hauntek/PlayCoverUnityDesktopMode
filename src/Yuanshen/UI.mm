@@ -43,6 +43,17 @@ static void *DmGcMethodCode(const char *dll, const char *ns, const char *cls,
     return (void *)(p ? p : (uintptr_t)m.code);
 }
 
+// 函数体前 2 条里就有 ret → 函数 < 3 条指令, 不能写 3 条重定向
+// (会覆盖到下一个函数的首条指令)。例如 Application.get_platform 只有
+// mov w0,#8; ret 两条。
+static int DmGcIsShortFunc(void *func) {
+    for (int i = 0; i < 2; i++) {
+        const uint32_t w = Il2CppInstr((uintptr_t)func + 4 * (uintptr_t)i);
+        if ((w & 0xFFFFFC1Fu) == 0xD65F0000u) return 1;   // ret 家族
+    }
+    return 0;
+}
+
 // 把 func 头部 3 条指令改写为: ADRP x8, func; ADD x8, x8, target; BR x8
 static int DmGcRedirect(void *func, void *target) {
     uintptr_t addr = (uintptr_t)func;
@@ -91,6 +102,46 @@ static int DmGcMatchesInputManager(void *addr) {
     return DmGcWindowHas4(addr, 0x71002C1F, 0x7100881F, 0xD2A04009, 0xF2C000C9);
 }
 
+// 把 bl 改成 MOV X0, #2 (短函数不能 Redirect 时用)
+static int DmGcPatchBlToMov2(const char *tag, uintptr_t blAddr) {
+    if (Il2CppInstr(blAddr) == 0xD2800040u) {
+        DmLog("gc: %s @%p 已是 MOV X0,#2", tag, (void *)blAddr);
+        return 1;
+    }
+    if ((Il2CppInstr(blAddr) & 0xFC000000u) != 0x94000000u) return 0;   // 不是 bl
+    const uint32_t movX0_2 = 0xD2800040u;
+    if (!Il2CppPagePatch((void *)blAddr, &movX0_2, 1)) {
+        DmError("gc: %s 写入失败 @%p", tag, (void *)blAddr);
+        return 0;
+    }
+    DmLog("gc: %s @%p bl->MOV X0,#2", tag, (void *)blAddr);
+    return 1;
+}
+
+// 短函数专用: 扫 __TEXT 里 bl 目标(沿 b 链)==getter 的调用点, 用 4-cmp 判据筛,
+// 命中就 patch 成 MOV X0,#2.
+static int DmGcPatchCallsites(const char *tag, uintptr_t getterFunc,
+                              int (*matches)(void *addr)) {
+    const uintptr_t lo = gGcMain.textLo, hi = gGcMain.textHi;
+    int patched = 0, cands = 0;
+    for (uintptr_t ip = lo; ip + 4 <= hi; ip += 4) {
+        const uint32_t w = Il2CppInstr(ip);
+        if ((w & 0xFC000000u) != 0x94000000u) continue;        // 只看 bl
+        int64_t imm = (int64_t)(w & 0x03FFFFFFu);
+        if (imm & 0x02000000LL) imm -= 0x04000000LL;
+        const uintptr_t tgt = (uintptr_t)((intptr_t)ip + imm * 4);
+        if (tgt != getterFunc &&
+            !(Il2CppInText(&gGcMain, tgt, 4) &&
+              Il2CppFollowBranches(tgt) == getterFunc))
+            continue;
+        cands++;
+        if (!matches((void *)(ip + 4))) continue;
+        if (DmGcPatchBlToMov2(tag, ip)) { patched++; }
+    }
+    DmLog("gc: %s 短函数候选 %d 个, patched=%d", tag, cands, patched);
+    return patched;
+}
+
 // 第一次匹配上就记住此刻的调用者地址; 之后只认这个地址.
 // (多个线程可能并发进入, 写同一个值无害; 用原子避免 torn read.)
 static int DmGcIsLayoutManagerInit(void *addr) {
@@ -98,7 +149,8 @@ static int DmGcIsLayoutManagerInit(void *addr) {
     if (cur == NULL) {
         if (!DmGcMatchesLayoutManager(addr)) return 0;
         __atomic_store_n(&gGcLayoutInitFunc, addr, __ATOMIC_RELEASE);
-        DmLog("gc: found LayoutManager.Init callsite %p", addr);
+        DmLog("gc: found LayoutManager.Init callsite %p (off=%#lx)", addr,
+              (unsigned long)((uintptr_t)addr - gGcMain.textLo));
         return 1;
     }
     return addr == cur;
@@ -109,7 +161,8 @@ static int DmGcIsInputManagerInit(void *addr) {
     if (cur == NULL) {
         if (!DmGcMatchesInputManager(addr)) return 0;
         __atomic_store_n(&gGcInputInitFunc, addr, __ATOMIC_RELEASE);
-        DmLog("gc: found InputManager.Init callsite %p", addr);
+        DmLog("gc: found InputManager.Init callsite %p (off=%#lx)", addr,
+              (unsigned long)((uintptr_t)addr - gGcMain.textLo));
         return 1;
     }
     return addr == cur;
@@ -136,8 +189,13 @@ static int DmGcApplyDesktopLayout(void) {
             DmError("gc: 未解析到 Miscs.GetApplicationPlatform");
             return 0;
         }
-        gGcLayoutPatched = DmGcRedirect(a, (void *)GcGetApplicationPlatform);
-        DmLog("gc: GetApplicationPlatform=%p redirect=%d", a, gGcLayoutPatched);
+        if (DmGcIsShortFunc(a))
+            gGcLayoutPatched = DmGcPatchCallsites("InitLayoutVersion", (uintptr_t)a,
+                                                  DmGcMatchesLayoutManager);
+        else
+            gGcLayoutPatched = DmGcRedirect(a, (void *)GcGetApplicationPlatform);
+        DmLog("gc: GetApplicationPlatform=%p (off=%#lx) patched=%d", a,
+              (unsigned long)((uintptr_t)a - gGcMain.textLo), gGcLayoutPatched);
     }
     if (!gGcEnginePatched) {
         void *b = DmGcMethodCode("UnityEngine.CoreModule.dll", "UnityEngine",
@@ -146,11 +204,16 @@ static int DmGcApplyDesktopLayout(void) {
             DmError("gc: 未解析到 Application.get_platform");
             return 0;
         }
-        gGcEnginePatched = DmGcRedirect(b, (void *)GcGetPlatform);
-        DmLog("gc: get_platform=%p redirect=%d", b, gGcEnginePatched);
+        if (DmGcIsShortFunc(b))
+            gGcEnginePatched = DmGcPatchCallsites("InitInputDeviceType", (uintptr_t)b,
+                                                  DmGcMatchesInputManager);
+        else
+            gGcEnginePatched = DmGcRedirect(b, (void *)GcGetPlatform);
+        DmLog("gc: get_platform=%p (off=%#lx) patched=%d", b,
+              (unsigned long)((uintptr_t)b - gGcMain.textLo), gGcEnginePatched);
     }
     if (gGcLayoutPatched && gGcEnginePatched)
-        DmLog("gc: 平台判定重定向 layout=1 device=1");
+        DmLog("gc: 平台判定改写 layout=1 device=1");
     return (gGcLayoutPatched && gGcEnginePatched) ? 1 : 0;
 }
 
