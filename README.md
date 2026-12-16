@@ -24,7 +24,7 @@
 2. 进入 **设置 → 键盘映射 → 关闭键盘映射布局**；
 3. 进入 **设置 → 图像设置 → 选择iOS机型 → iPad Pro (13-inch) (7th gen) | M4 | 8GB**；
 4. 进入 **设置 → 杂项 → 添加自定义 dylib**；
-5. 选择 `UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib`；
+5. 选择 `PlayCoverUnityDesktopMode/libUnityDesktopModeSkeleton.dylib`；
 6. 启动游戏。
 
 PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
