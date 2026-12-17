@@ -4,6 +4,8 @@
 
 - **原神**：`com.miHoYo.Yuanshen`
 - **绝区零**：`com.miHoYo.Nap`
+- **GenshinImpact**：`com.miHoYo.GenshinImpact`
+- **Zenless Zone Zero**：`com.HoYoverse.Nap`
 
 在 **原神 6.7.0 ~ 7.3.0** 和 **绝区零 2.8.0 ~ 3.4.0** 上测试，PC UI、键鼠、鼠标视角、滚轮、指针锁定、
 窗口切回游戏等功能全部正常。
