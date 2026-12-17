@@ -23,8 +23,10 @@ static Il2CppImage gInImg;
 static void *gState;                 // UnityInputState*
 static uint8_t gHeld[512];
 
-static float gDx, gDy, gPosX, gPosY, gScrollX, gScrollY;
-static double gDeadline;
+static int (*gGetFrameCount)(void);
+static float gDx, gDy, gPx, gPy;
+static int gMouseAxisFrame = -1;
+static float gPosX, gPosY, gScrollX, gScrollY;
 static int gSW, gSH;
 static float gScaleX = 1.f, gScaleY = 1.f;
 static int gScaleReady;
@@ -109,6 +111,11 @@ static int ResolveState(void) {
     if (!st) return 0;
     gState = st;
     DmLog("gcin: UnityInputState=%p", st);
+
+    void *timeCls = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Time");
+    Il2CppMethod fm = { NULL, NULL };
+    if (timeCls && Il2CppFindMethod(timeCls, "get_frameCount", 0, NULL, &fm) && fm.code)
+        gGetFrameCount = (int (*)(void))Il2CppFollowBranches((uintptr_t)fm.code);
     return 1;
 }
 
@@ -144,16 +151,32 @@ static void ReleaseAllKeys(void) {
     }
 }
 
+static float GcTakeMouseAxis(int y) {
+    const int frame = gGetFrameCount ? gGetFrameCount() : -1;
+    if (frame != gMouseAxisFrame) {
+        gMouseAxisFrame = frame;
+        gPx = gDx; gPy = gDy;
+        gDx = gDy = 0;
+    }
+    return y ? gPy : gPx;
+}
+
+static void GcClearMouseAxis(void) {
+    gDx = gDy = 0;
+    gPx = gPy = 0;
+    gMouseAxisFrame = -1;
+}
+
 static int GcPointerWants(void) {
     return Il2CppCursorWantsLock();
 }
 static void GcPointerLost(void) {
     ReleaseAllKeys();
     memset(gSwallowedBtn, 0, sizeof gSwallowedBtn);
-    gDx = gDy = 0;
+    GcClearMouseAxis();
 }
 static void GcPointerGained(void) {
-    gDx = gDy = 0;
+    GcClearMouseAxis();
     memset(gSwallowedBtn, 0, sizeof gSwallowedBtn);
     // Do not refresh from the engine here: its value can lag behind what the game
     // set through Cursor.set_visible/set_lockState and would undo the lock.
@@ -212,7 +235,7 @@ static void UpdateGameCursor(void);
 static void ReapplyKeys(void) {
     UpdateGameCursor();
     // 不做 CGEventSourceKeyState 物理校验, 键保持到 keyUp/失焦.
-    // 定时器只负责: 失焦时清空状态, 以及鼠标 delta 的 50ms 过期.
+    // 定时器只负责: 失焦时清空状态 (鼠标累积值也在里面清).
     // 只有 app 真的退到后台才清键(失焦兜底); 窗口暂时不是 key 不代表不能输入,
     // 否则按住的方向键会被这个 16ms 定时器反复清掉.
     if (!AppActive()) {
@@ -220,10 +243,9 @@ static void ReapplyKeys(void) {
             uint32_t *cur = *(uint32_t **)((uint8_t *)gState + 0x68);
             if (cur) { memset(cur, 0, 0x15 * 4); memset(gHeld, 0, sizeof gHeld); }
         }
-        gDx = gDy = 0;
+        GcClearMouseAxis();
         return;
     }
-    if (CACurrentMediaTime() > gDeadline) { gDx = gDy = 0; }
     if (!gState) return;
     // 引擎可能每帧重置 cur 位图, 每 16ms 重新写回按住键 (原参考实现同样这样做).
     for (int k = 0; k < 512; k++) if (gHeld[k]) WriteKeyState(k, true);
@@ -353,9 +375,8 @@ static void UpdatePosFromCursor(void) {
 static float AxisValueEx(void *nameObj, int raw) {
     char nm[64];
     if (StrChars(nameObj, nm, sizeof nm)) {
-        const bool live = (CACurrentMediaTime() <= gDeadline);
-        if (!strcmp(nm, "MouseAxis1") || !strcmp(nm, "Mouse X")) return live ? gDx : 0.f;
-        if (!strcmp(nm, "MouseAxis2") || !strcmp(nm, "Mouse Y")) return live ? gDy : 0.f;
+        if (!strcmp(nm, "MouseAxis1") || !strcmp(nm, "Mouse X")) return GcTakeMouseAxis(0);
+        if (!strcmp(nm, "MouseAxis2") || !strcmp(nm, "Mouse Y")) return GcTakeMouseAxis(1);
         if (!strcmp(nm, "MouseAxis3") || !strcmp(nm, "Mouse ScrollWheel")) {
             const float v = gScrollY;
             gScrollX = gScrollY = 0;
@@ -389,7 +410,7 @@ static void InstallInputSource(void) {
     }
 
     id (^blk)(id) = ^id(id ev) {
-        if (!ActiveWindow()) { gDx = gDy = 0; return ev; }
+        if (!ActiveWindow()) { GcClearMouseAxis(); return ev; }
         @try {
             const long t = ((long(*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"type"));
             switch (t) {
@@ -434,7 +455,7 @@ static void InstallInputSource(void) {
                 }
                 case 5: case 6: case 7: {
                     if (Il2CppPointerShouldSkipMove()) {
-                        gDx = gDy = 0;
+                        GcClearMouseAxis();
                         if (!Il2CppPointerIsLocked()) UpdatePosFromCursor();
                         break;
                     }
@@ -443,11 +464,10 @@ static void InstallInputSource(void) {
                     if (!Il2CppPointerIsLocked()) UpdatePosFromCursor();
                     if (Il2CppPointerIsLocked()) {
                         if (!gScaleReady) ResolveMouseScale();
-                        gDx = (float)(dx * gScaleX);
-                        gDy = (float)(-dy * gScaleY);
-                        gDeadline = CACurrentMediaTime() + 0.05;
+                        gDx += (float)(dx * gScaleX);
+                        gDy += (float)(-dy * gScaleY);
                     } else {
-                        gDx = gDy = 0;
+                        GcClearMouseAxis();
                     }
                     break;
                 }
