@@ -80,8 +80,7 @@ static int Hook(void *klass, const char *name, int argc, void *repl, void **orig
         return 0;
     }
     if (origOut) *origOut = origin;
-    DmLog("gcin: hook %s @+0x%lx orig=%p", name,
-          (unsigned long)(real - (uintptr_t)gInImg.header), origin);
+    DmLog("gcin: hook %-22s dobby code=%p orig=%p", name, (void*)real, origin);
     return 1;
 }
 
