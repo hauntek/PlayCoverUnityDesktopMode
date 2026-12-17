@@ -958,6 +958,21 @@ void* Il2CppClass(const char* assemblyName, const char* ns, const char* name) {
     return gIl2CppApi.class_from_name(image, ns, name);
 }
 
+// runtime.mm exposes the engine image (UnityFramework when present, otherwise
+// the main executable for games whose engine is linked statically).
+extern Il2CppImage gIl2CppFw;
+
+// 从 MethodInfo 里取 code: 国服在 m+0, 国际服在 m+8 (m+0 不是 text 内)
+static uintptr_t CodeFromMethodInfo(const Il2CppImage* img, const void* methodInfo) {
+    if (!methodInfo) return 0;
+    uintptr_t c = (uintptr_t)(*(void* const*)methodInfo);
+    if (img && !Il2CppInText(img, c, 4)) {
+        uintptr_t alt = (uintptr_t)(*((void* const*)methodInfo + 1));
+        if (Il2CppInText(img, alt, 4)) c = alt;
+    }
+    return c;
+}
+
 int Il2CppFindMethod(void* klass, const char* name, int paramCount, const char* const* paramTypes, Il2CppMethod* out) {
     if (!klass || !out) return 0;
     void* iter = NULL;
@@ -974,7 +989,7 @@ int Il2CppFindMethod(void* klass, const char* name, int paramCount, const char* 
         }
         if (!ok) continue;
         out->info = m;
-        out->code = *(void* const*)m;
+        out->code = (void*)CodeFromMethodInfo(&gIl2CppFw, m);
         return 1;
     }
     return 0;
@@ -1079,7 +1094,7 @@ static int Il2CppDecodeSlot(const Il2CppImage* img, uintptr_t pc, void*** slotOu
 
 void** Il2CppFindIcallSlot(const Il2CppImage* img, const void* methodInfo, char* nameOut, size_t nameCap) {
     if (!img || !methodInfo) return NULL;
-    uintptr_t start = Il2CppFollowBranches((uintptr_t)(*(void* const*)methodInfo));
+    uintptr_t start = Il2CppFollowBranches(CodeFromMethodInfo(img, methodInfo));
     if (!start || !Il2CppInText(img, start, 8)) return NULL;
     if (nameOut && nameCap) nameOut[0] = 0;
     void** slot = NULL;
@@ -1240,10 +1255,6 @@ void Il2CppPointerInstall(Il2CppPointerWantFn want, void (*onLost)(void), void (
 }
 
 // ===================== 通用 Cursor 状态 (UnityEngine.Cursor) =====================
-// runtime.mm exposes the engine image (UnityFramework when present, otherwise
-// the main executable for games whose engine is linked statically).
-extern Il2CppImage gIl2CppFw;
-
 // Install a replacement for one managed method, preferring the il2cpp internal
 // call slot (UnityFramework layout) and falling back to a code-page trampoline
 // when the engine is linked statically and has no slot (Image layout).
@@ -1286,7 +1297,7 @@ static int HookCursorMethod(const Il2CppImage* img, const char* name, int argc,
     }
     // No slot at all (statically linked engine): let Dobby build the trampoline so
     // the replacement can still call the unhooked implementation.
-    uintptr_t real = Il2CppFollowBranches((uintptr_t)(*(void* const*)m.info));
+    uintptr_t real = Il2CppFollowBranches((uintptr_t)m.code);
     void* origin = NULL;
     if (!real || !Il2CppInText(img, real, 16) || DobbyHook((void*)real, replacement, &origin) != 0 ||
         !origin) {
