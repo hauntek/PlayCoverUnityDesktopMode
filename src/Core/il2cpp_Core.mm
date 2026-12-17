@@ -282,8 +282,7 @@ static inline int UaObjectNew(const Il2CppAnchorImage* img, uintptr_t a) {
 
 static inline int UaRuntimeInvoke(const Il2CppAnchorImage* img, uintptr_t a) {
     const uintptr_t t = UaBody(img, a);
-    return UAW(img, t, 0) == 0xf9400408u && UAW(img, t, 3) == 0x928001e8u
-        && UAW(img, t, 4) == 0x9a8803e8u;
+    return UAW(img, t, 3) == 0x928001e8u && UAW(img, t, 4) == 0x9a8803e8u;
 }
 
 // ldr x8,[x0,#X]; cbz x8; ldr x8,[x8,#Y] —— 返回 Y/8, 不是这个形状返回 -1
