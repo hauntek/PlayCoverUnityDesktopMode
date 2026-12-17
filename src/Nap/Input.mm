@@ -37,9 +37,10 @@ static int Hook(void *klass, const char *name, int argc, void *repl, void **orig
     char icall[160] = "";
     void **slot = Il2CppFindIcallSlot(&gIl2CppFw, m.info, icall, sizeof icall);
     if (!slot) { DmLog("zzin: hook %-22s 找不到 icall 槽位", name); return 0; }
-    if (origOut) *origOut = *slot;
+    void* orig = *slot;
     if (!Il2CppInstallIcallHook(slot, repl, NULL)) { DmError("zzin: hook %s 失败", name); return 0; }
-    DmLog("zzin: hook %-22s icall slot=%p orig=%p (%s)", name, (void*)slot, *origOut, icall[0] ? icall : "?");
+    if (origOut) *origOut = orig;
+    DmLog("zzin: hook %-22s icall slot=%p orig=%p (%s)", name, (void*)slot, orig, icall[0] ? icall : "?");
     return 1;
 }
 
