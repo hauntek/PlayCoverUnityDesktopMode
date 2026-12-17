@@ -51,7 +51,7 @@ static void DmBoot(void) {
     NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
     DmLog("game: %s", bid.UTF8String);
     if ([bid isEqualToString:@"com.miHoYo.Yuanshen"] ||
-        [bid isEqualToString:@"com.HoYoverse.Yuanshen"]) {
+        [bid isEqualToString:@"com.miHoYo.GenshinImpact"]) {
         DmGcEntry();
     }
     if ([bid isEqualToString:@"com.miHoYo.Nap"] ||
