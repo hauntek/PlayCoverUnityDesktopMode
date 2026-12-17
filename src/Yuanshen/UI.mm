@@ -149,7 +149,7 @@ static int GcGetPlatform(void) {
     return DmGcIsInputManagerInit(caller) ? kWindowsPlayer : kIPhonePlayer;
 }
 
-// Unidesk 同款: Application.get_platform 只有 2 条指令 (mov w0,#8; ret),
+// Application.get_platform 只有 2 条指令 (mov w0,#8; ret),
 // 不能写 3 条重定向 (会盖到下一个函数). 借用 Application.get_isMobilePlatform
 // (它本来就 return true) 的前 8 字节改成 return true, 后面的 8 字节放跳板.
 //   isMobilePlatform:  mov w0,#1; ret        (8 字节)
