@@ -50,13 +50,12 @@ static void DmBoot(void) {
     // ---- 游戏分派: 原神 / 绝区零 ----
     NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
     DmLog("game: %s", bid.UTF8String);
-    if ([bid isEqualToString:@"com.miHoYo.Yuanshen"]) {
-        // 原神走自己的 NSEvent/Pointer/Input 栈, 不装 ZZZ 的 sendEvent swizzle
-        // 和 Pointer 定时器(否则会周期性把指针锁解开).
+    if ([bid isEqualToString:@"com.miHoYo.Yuanshen"] ||
+        [bid isEqualToString:@"com.HoYoverse.Yuanshen"]) {
         DmGcEntry();
     }
-    if ([bid isEqualToString:@"com.miHoYo.Nap"]) {
-        // ZZZ 的 swizzle/输入/指针都由 DmZzzInputStart 统一安装.
+    if ([bid isEqualToString:@"com.miHoYo.Nap"] ||
+        [bid isEqualToString:@"com.HoYoverse.Nap"]) {
         DmZzzEntry();
     }
     DmLog("boot: ok");
