@@ -23,6 +23,8 @@
 #include <sys/stat.h>
 #include <sys/mman.h>
 
+extern Il2CppImage gIl2CppFw;
+
 // ===================== merged: il2cpp_Anchor.h =====================
 // il2cpp 锚点定位 —— il2cpp_Core.mm 与 GenshinDesktopMode.mm 两套 FindAnchor 的合并版.
 //
@@ -196,8 +198,9 @@ typedef struct UnityApi {
 typedef struct { uintptr_t addr; int thunk; } UaEntry;
 
 static inline uintptr_t UaBody(const Il2CppAnchorImage* img, uintptr_t addr) {
-    (void)img;
     for (int i = 0; i < 6; i++) {
+        if (!img || addr < img->textLo || addr + 4 > img->textHi)
+            return img ? img->textHi - 4 : addr;   // 出界: 安全地址 (UAW 读不崩, 判据为假)
         const uint32_t w = Il2CppInstr(addr);
         if (!UA_IS_B(w)) break;
         int32_t imm = (int32_t)(w & 0x03FFFFFFu);
@@ -664,6 +667,7 @@ static int64_t SignExtend(uint64_t v, unsigned bits) {
 
 uintptr_t Il2CppFollowBranches(uintptr_t addr) {
     for (int i = 0; i < 8; i++) {
+        if (!Il2CppInText(&gIl2CppFw, addr, 4)) return 0;      // 跳出 text 就停 (避免读不可读内存)
         const uint32_t w = Il2CppInstr(addr);
         if ((w & 0xFC000000u) != 0x14000000u) return addr;   // 只跟 b, 不跟 bl/br
         addr += (uintptr_t)(SignExtend(w & 0x03FFFFFFu, 26) * 4);
@@ -957,10 +961,6 @@ void* Il2CppClass(const char* assemblyName, const char* ns, const char* name) {
     if (!image) return NULL;
     return gIl2CppApi.class_from_name(image, ns, name);
 }
-
-// runtime.mm exposes the engine image (UnityFramework when present, otherwise
-// the main executable for games whose engine is linked statically).
-extern Il2CppImage gIl2CppFw;
 
 // 从 MethodInfo 里取 code: 国服在 m+0, 国际服在 m+8 (m+0 不是 text 内)
 static uintptr_t CodeFromMethodInfo(const Il2CppImage* img, const void* methodInfo) {
