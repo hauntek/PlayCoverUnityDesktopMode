@@ -76,6 +76,15 @@ static int DmGcRedirect(void *func, void *target) {
     return Il2CppPagePatch(func, w, 3) ? 1 : 0;
 }
 
+// 编码 B: 0x14000000 | imm26 (addr 处的 B 跳到 target)。越界返回 0。
+static uint32_t DmGcBuildB(void *addr, void *target) {
+    const intptr_t off = (intptr_t)target - (intptr_t)addr;
+    if (off % 4 != 0) return 0;
+    const int64_t imm26 = off / 4;
+    if (imm26 < -(1LL << 25) || imm26 > (1LL << 25) - 1) return 0;
+    return 0x14000000u | ((uint32_t)imm26 & 0x03FFFFFFu);
+}
+
 // 调用者 addr 起 10 条指令是否含指定的 4 条 (callsite 内联形状)。
 // addr 可能不在 __TEXT（__builtin_return_address 拿到的地址不受控）, 先做边界检查。
 static int DmGcWindowHas4(void *addr, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
@@ -100,46 +109,6 @@ static int DmGcMatchesLayoutManager(void *addr) {
 static int DmGcMatchesInputManager(void *addr) {
     // InputManager.Init 的调用点特征: cmp w0,#0xb / #0x22 + mov x9,#0x602000000 两段
     return DmGcWindowHas4(addr, 0x71002C1F, 0x7100881F, 0xD2A04009, 0xF2C000C9);
-}
-
-// 把 bl 改成 MOV X0, #2 (短函数不能 Redirect 时用)
-static int DmGcPatchBlToMov2(const char *tag, uintptr_t blAddr) {
-    if (Il2CppInstr(blAddr) == 0xD2800040u) {
-        DmLog("gc: %s @%p 已是 MOV X0,#2", tag, (void *)blAddr);
-        return 1;
-    }
-    if ((Il2CppInstr(blAddr) & 0xFC000000u) != 0x94000000u) return 0;   // 不是 bl
-    const uint32_t movX0_2 = 0xD2800040u;
-    if (!Il2CppPagePatch((void *)blAddr, &movX0_2, 1)) {
-        DmError("gc: %s 写入失败 @%p", tag, (void *)blAddr);
-        return 0;
-    }
-    DmLog("gc: %s @%p bl->MOV X0,#2", tag, (void *)blAddr);
-    return 1;
-}
-
-// 短函数专用: 扫 __TEXT 里 bl 目标(沿 b 链)==getter 的调用点, 用 4-cmp 判据筛,
-// 命中就 patch 成 MOV X0,#2.
-static int DmGcPatchCallsites(const char *tag, uintptr_t getterFunc,
-                              int (*matches)(void *addr)) {
-    const uintptr_t lo = gGcMain.textLo, hi = gGcMain.textHi;
-    int patched = 0, cands = 0;
-    for (uintptr_t ip = lo; ip + 4 <= hi; ip += 4) {
-        const uint32_t w = Il2CppInstr(ip);
-        if ((w & 0xFC000000u) != 0x94000000u) continue;        // 只看 bl
-        int64_t imm = (int64_t)(w & 0x03FFFFFFu);
-        if (imm & 0x02000000LL) imm -= 0x04000000LL;
-        const uintptr_t tgt = (uintptr_t)((intptr_t)ip + imm * 4);
-        if (tgt != getterFunc &&
-            !(Il2CppInText(&gGcMain, tgt, 4) &&
-              Il2CppFollowBranches(tgt) == getterFunc))
-            continue;
-        cands++;
-        if (!matches((void *)(ip + 4))) continue;
-        if (DmGcPatchBlToMov2(tag, ip)) { patched++; }
-    }
-    DmLog("gc: %s 短函数候选 %d 个, patched=%d", tag, cands, patched);
-    return patched;
 }
 
 // 第一次匹配上就记住此刻的调用者地址; 之后只认这个地址.
@@ -180,6 +149,42 @@ static int GcGetPlatform(void) {
     return DmGcIsInputManagerInit(caller) ? kWindowsPlayer : kIPhonePlayer;
 }
 
+// Unidesk 同款: Application.get_platform 只有 2 条指令 (mov w0,#8; ret),
+// 不能写 3 条重定向 (会盖到下一个函数). 借用 Application.get_isMobilePlatform
+// (它本来就 return true) 的前 8 字节改成 return true, 后面的 8 字节放跳板.
+//   isMobilePlatform:  mov w0,#1; ret        (8 字节)
+//   isMobilePlatform+8: ADRP x8,tgt; ADD x8,x8,tgt; BR x8  (跳板 → GcGetPlatform)
+//   get_platform 首条:  B isMobilePlatform+8  (1 条 B)
+static int DmGcPatchGetPlatformByTrampoline(void *getPlatform) {
+    void *isMobile = DmGcMethodCode("UnityEngine.CoreModule.dll", "UnityEngine",
+                                    "Application", "get_isMobilePlatform");
+    if (!isMobile) { DmLog("gc: 未解析到 Application.get_isMobilePlatform"); return 0; }
+    uintptr_t imAddr = (uintptr_t)isMobile;
+    if (!Il2CppInText(&gGcMain, imAddr, 8 + 12)) return 0;
+    // 已经是我们的 trampoline 形态 (重试时读到自己写的写入) → 成功
+    const uint32_t wantMov = 0xD2800020u;   // mov w0, #1
+    const uint32_t wantRet = 0xD65F03C0u;
+    if (Il2CppInstr(imAddr) == wantMov && Il2CppInstr(imAddr + 4) == wantRet &&
+        Il2CppInstr((uintptr_t)getPlatform) ==
+            DmGcBuildB(getPlatform, (void *)(imAddr + 8)))
+        return 1;
+    // 1) isMobilePlatform 改 return true
+    const uint32_t rt[2] = { wantMov, wantRet };
+    if (!Il2CppPagePatch(isMobile, rt, 2)) { DmLog("gc: isMobilePlatform 写入失败"); return 0; }
+    // 2) trampoline 放在 isMobilePlatform+8
+    void *tramp = (void *)(imAddr + 8);
+    if (!DmGcRedirect(tramp, (void *)GcGetPlatform)) {
+        DmLog("gc: trampoline 写入失败 @%p", tramp);
+        return 0;
+    }
+    // 3) get_platform 首条 B → trampoline
+    const uint32_t b = DmGcBuildB(getPlatform, tramp);
+    if (!b) { DmLog("gc: BuildB 越界"); return 0; }
+    if (!Il2CppPagePatch(getPlatform, &b, 1)) { DmLog("gc: get_platform B 写入失败"); return 0; }
+    DmLog("gc: get_platform B -> trampoline=%p (isMobile=%p)", tramp, isMobile);
+    return 1;
+}
+
 static int DmGcApplyDesktopLayout(void) {
     if (!DmGcInit()) return 0;
     if (!gGcLayoutPatched) {
@@ -189,11 +194,7 @@ static int DmGcApplyDesktopLayout(void) {
             DmError("gc: 未解析到 Miscs.GetApplicationPlatform");
             return 0;
         }
-        if (DmGcIsShortFunc(a))
-            gGcLayoutPatched = DmGcPatchCallsites("InitLayoutVersion", (uintptr_t)a,
-                                                  DmGcMatchesLayoutManager);
-        else
-            gGcLayoutPatched = DmGcRedirect(a, (void *)GcGetApplicationPlatform);
+        gGcLayoutPatched = DmGcRedirect(a, (void *)GcGetApplicationPlatform);
         DmLog("gc: GetApplicationPlatform=%p (off=%#lx) patched=%d", a,
               (unsigned long)((uintptr_t)a - gGcMain.textLo), gGcLayoutPatched);
     }
@@ -205,8 +206,7 @@ static int DmGcApplyDesktopLayout(void) {
             return 0;
         }
         if (DmGcIsShortFunc(b))
-            gGcEnginePatched = DmGcPatchCallsites("InitInputDeviceType", (uintptr_t)b,
-                                                  DmGcMatchesInputManager);
+            gGcEnginePatched = DmGcPatchGetPlatformByTrampoline(b);
         else
             gGcEnginePatched = DmGcRedirect(b, (void *)GcGetPlatform);
         DmLog("gc: get_platform=%p (off=%#lx) patched=%d", b,
