@@ -58,7 +58,7 @@ static const char *StrChars(void *s, char *buf, size_t n) {
 
 // ---------------- InputSystem 虚拟设备 ----------------
 // 绝区零走 InputSystem: 键鼠状态通过 StateEvent 投递给虚拟 FastKeyboard / FastMouse.
-static void *gClsIS, *gClsSE, *gMouseDev, *gKbDev;
+static void *gMouseDev, *gKbDev;
 static uint8_t gKbBits[96];              // InputSystem 键盘状态位图
 static int gTries, gKbTries;
 static volatile int sDirty;
