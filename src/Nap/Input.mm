@@ -74,7 +74,7 @@ static const char *StrChars(void *s, char *buf, size_t n) {
 // 绝区零走 InputSystem: 键鼠状态通过 StateEvent 投递给虚拟 FastKeyboard / FastMouse.
 
 static void *Invoke(Il2CppMethod *m, void *obj, void **args) {
-    if (!m || !m->info || !gIl2CppApi.runtime_invoke) return NULL;
+    if (!m || !m->info) return NULL;
     void *exc = NULL;
     void *r = gIl2CppApi.runtime_invoke(m->info, obj, args, &exc);
     if (exc) { static int n; if (n++ < 3) DmLog("zzzin: invoke 异常"); }
@@ -945,17 +945,15 @@ static bool ResolveScreenSize(void) {
     void *scr = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Screen");
     if (scr) {
         Il2CppMethod mw = { NULL, NULL }, mh = { NULL, NULL };
-        if (gIl2CppApi.runtime_invoke && gIl2CppApi.object_unbox) {
-            if (Il2CppFindMethod(scr, "get_width", 0, NULL, &mw) && mw.info) {
-                void *exc = NULL;
-                void *box = gIl2CppApi.runtime_invoke(mw.info, NULL, NULL, &exc);
-                if (box && !exc) gSW = *(int *)gIl2CppApi.object_unbox(box);
-            }
-            if (Il2CppFindMethod(scr, "get_height", 0, NULL, &mh) && mh.info) {
-                void *exc = NULL;
-                void *box = gIl2CppApi.runtime_invoke(mh.info, NULL, NULL, &exc);
-                if (box && !exc) gSH = *(int *)gIl2CppApi.object_unbox(box);
-            }
+        if (Il2CppFindMethod(scr, "get_width", 0, NULL, &mw) && mw.info) {
+            void *exc = NULL;
+            void *box = gIl2CppApi.runtime_invoke(mw.info, NULL, NULL, &exc);
+            if (box && !exc) gSW = *(int *)gIl2CppApi.object_unbox(box);
+        }
+        if (Il2CppFindMethod(scr, "get_height", 0, NULL, &mh) && mh.info) {
+            void *exc = NULL;
+            void *box = gIl2CppApi.runtime_invoke(mh.info, NULL, NULL, &exc);
+            if (box && !exc) gSH = *(int *)gIl2CppApi.object_unbox(box);
         }
     }
     if (gSW <= 0 || gSH <= 0) {
