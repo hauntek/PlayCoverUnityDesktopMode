@@ -156,6 +156,10 @@ static void QueueKeyboard(void) {
     void *a[3] = { gKbDev, &ev, &alloc };
     Invoke(&gFrom, NULL, a);
     if (!ev) return;
+    if (*(uint32_t *)((uint8_t *)ev + 0x14) != 0x4B455942u) {   // 'KEYB'
+        static int n; if (n++ < 3) DmLog("zzzin: 键盘格式不符");
+        return;
+    }
     const uint32_t evSize = *(const uint32_t *)((uint8_t *)ev + 4);
     if (evSize < 0x18u + 85u) {
         static int n; if (n++ < 3) DmLog("zzzin: 键盘事件缓冲区过小 size=%u", evSize);
@@ -260,7 +264,7 @@ static void QueueMouse(void) {
     Invoke(&gFrom, NULL, a);
     if (!ev) return;
     if (*(uint32_t *)((uint8_t *)ev + 0x14) != 0x4D4F5553u) {   // 'MOUS'
-        static int n; if (n++ < 3) DmLog("zzzin: 格式不符");
+        static int n; if (n++ < 3) DmLog("zzzin: 鼠标格式不符");
         return;
     }
     const uint32_t evSize = *(const uint32_t *)((uint8_t *)ev + 4);
