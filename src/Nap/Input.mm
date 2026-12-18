@@ -31,16 +31,16 @@ static uint8_t gSwallowedBtn[8];
 static int Hook(void *klass, const char *name, int argc, void *repl, void **origOut) {
     Il2CppMethod m = { NULL, NULL };
     if (!Il2CppFindMethod(klass, name, argc, NULL, &m) || !m.info) {
-        DmLog("zzin: 未找到 %s", name);
+        DmLog("zzzin: 未找到 %s", name);
         return 0;
     }
     char icall[160] = "";
     void **slot = Il2CppFindIcallSlot(&gIl2CppFw, m.info, icall, sizeof icall);
-    if (!slot) { DmLog("zzin: hook %-22s 找不到 icall 槽位", name); return 0; }
+    if (!slot) { DmLog("zzzin: hook %-22s 找不到 icall 槽位", name); return 0; }
     void* orig = *slot;
-    if (!Il2CppInstallIcallHook(slot, repl, NULL)) { DmError("zzin: hook %s 失败", name); return 0; }
+    if (!Il2CppInstallIcallHook(slot, repl, NULL)) { DmError("zzzin: hook %s 失败", name); return 0; }
     if (origOut) *origOut = orig;
-    DmLog("zzin: hook %-22s icall slot=%p orig=%p (%s)", name, (void*)slot, orig, icall[0] ? icall : "?");
+    DmLog("zzzin: hook %-22s icall slot=%p orig=%p (%s)", name, (void*)slot, orig, icall[0] ? icall : "?");
     return 1;
 }
 
@@ -531,7 +531,7 @@ static void ResolveMouseScale(void) {
     gScaleX = (float)gSW / (float)vw;
     gScaleY = (float)gSH / (float)vh;
     gScaleReady = 1;
-    DmLog("zzin: NSEvent 缩放 screen=%dx%d view=%.0fx%.0f -> %.3f/%.3f",
+    DmLog("zzzin: NSEvent 缩放 screen=%dx%d view=%.0fx%.0f -> %.3f/%.3f",
           gSW, gSH, (double)vw, (double)vh, (double)gScaleX, (double)gScaleY);
 }
 
@@ -566,7 +566,7 @@ static CGRect KeyWindowContent(void) {
 
 static void UpdatePosFromCursor(void) {
     static int dbg;
-    if (gSW <= 0 || gSH <= 0) { if (dbg++ < 1) DmLog("zzin: screen size unknown"); return; }
+    if (gSW <= 0 || gSH <= 0) { if (dbg++ < 1) DmLog("zzzin: screen size unknown"); return; }
     CGEventRef e = CGEventCreate(NULL);
     if (!e) return;
     const CGPoint cgp = CGEventGetLocation(e);
@@ -603,7 +603,7 @@ static void InstallInputSource(void) {
     Class nseCls = NSClassFromString(@"NSEvent");
     SEL addSel = NSSelectorFromString(@"addLocalMonitorForEventsMatchingMask:handler:");
     if (!nseCls || ![nseCls respondsToSelector:addSel]) {
-        DmLog("zzin: 无 NSEvent monitor");
+        DmLog("zzzin: 无 NSEvent monitor");
         return;
     }
 
@@ -706,7 +706,7 @@ static void InstallInputSource(void) {
                             (1u << 25) | (1u << 26) | (1u << 5) | (1u << 6) |
                             (1u << 7) | (1u << 22) | (1u << 10) | (1u << 11) | (1u << 12);
     id mon = ((id(*)(id, SEL, NSUInteger, id))objc_msgSend)((id)nseCls, addSel, mask, blk);
-    DmLog("zzin: NSEvent monitor %s", mon ? "已安装" : "安装失败");
+    DmLog("zzzin: NSEvent monitor %s", mon ? "已安装" : "安装失败");
 }
 
 constexpr unsigned char ZzzCursorPNG[] = {
@@ -928,7 +928,7 @@ static void InstallGameCursor(void) {
         Method setter = class_getInstanceMethod(cursorCls, sel_registerName("set"));
         if (gGameCursor && gSystemArrow && setter) {
             gOrigCursorSet = (void(*)(id, SEL))method_setImplementation(setter, (IMP)SetGameCursorImp);
-            DmLog("zzin: cursor 已安装 (embedded)");
+            DmLog("zzzin: cursor 已安装 (embedded)");
         }
     }
 }
@@ -1010,14 +1010,14 @@ static void ResolveScreenSize(void) {
         gSW = (int)(b.size.width * sc);
         gSH = (int)(b.size.height * sc);
     }
-    DmLog("zzin: screen=%dx%d", gSW, gSH);
+    DmLog("zzzin: screen=%dx%d", gSW, gSH);
 }
 
 static int Install(void) {
     if (!gInImg.textLo) return 0;
     void *input = Il2CppClass("UnityEngine.InputLegacyModule.dll", "UnityEngine", "Input");
-    if (!input) { DmError("zzin: Input 类未就绪"); return 0; }
-    if (!ProbeInputReady()) { DmError("zzin: InputSystem 未就绪"); return 0; }
+    if (!input) { DmError("zzzin: Input 类未就绪"); return 0; }
+    if (!ProbeInputReady()) { DmError("zzzin: InputSystem 未就绪"); return 0; }
 
     int hooks = 0;
     hooks += Hook(input, "GetAxis", 1, (void *)(uintptr_t)AxisValue, (void **)&orig_getAxis);
@@ -1031,10 +1031,10 @@ static int Install(void) {
 
     // 绝区零引擎在独立 UnityFramework 里, Cursor 方法带 icall 槽位.
     if (!Il2CppCursorInstall(1, ZzzAfterCursorSync)) {
-        DmError("zzin: Cursor 状态层安装失败");
+        DmError("zzzin: Cursor 状态层安装失败");
         return 0;
     }
-    if (hooks < 8) { DmLog("zzin: Input hooks 只装成 %d 个", hooks); return 0; }
+    if (hooks < 8) { DmLog("zzzin: Input hooks 只装成 %d 个", hooks); return 0; }
 
     Il2CppTextInputObserve();
     ResolveScreenSize();
@@ -1042,13 +1042,13 @@ static int Install(void) {
     InstallGameCursor();
     Il2CppPointerInstall(GcPointerWants, GcPointerLost, GcPointerGained);
     StartReapply();
-    DmLog("zzin: 安装完成 hooks=%d", hooks);
+    DmLog("zzzin: 安装完成 hooks=%d", hooks);
     return 1;
 }
 
 static void DmZzzInputRetry(int attempt) {
     if (Install()) return;
-    if (attempt >= 60) { DmError("zzin: 重试 %d 次后放弃", attempt); return; }
+    if (attempt >= 60) { DmError("zzzin: 重试 %d 次后放弃", attempt); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1ull * NSEC_PER_SEC),
                    dispatch_get_main_queue(), ^{ DmZzzInputRetry(attempt + 1); });
 }
@@ -1059,9 +1059,9 @@ void DmZzzInputStart(void) {
     started = 1;
     // 绝区零引擎在独立 UnityFramework 里.
     if (!Il2CppFindUnityFramework(&gInImg) || !gInImg.textLo) {
-        DmError("zzin: UnityFramework 不可用");
+        DmError("zzzin: UnityFramework 不可用");
         return;
     }
-    DmLog("zzin: PC Input 初始化");
+    DmLog("zzzin: PC Input 初始化");
     DmZzzInputRetry(0);
 }
