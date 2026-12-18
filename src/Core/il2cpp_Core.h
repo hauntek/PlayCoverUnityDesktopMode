@@ -106,9 +106,9 @@ int Il2CppFindMethod(void* klass, const char* name, int paramCount, const char* 
 // 便捷: Assembly/NS/Class/方法名/参数个数/参数类型名(可变参数, 以 NULL 结束)
 Il2CppMethod Il2CppResolve(const char* assemblyName, const char* ns, const char* className,
                      const char* methodName, int paramCount, ...);
-// null 安全取值
-int Il2CppInvokeBool(const Il2CppMethod* m, int* outValue);
-int Il2CppInvokeInt(const Il2CppMethod* m, int* outValue);
+// null 安全取值. self 传 NULL 调用静态方法, 传实例调用实例无参方法.
+int Il2CppInvokeBool(const Il2CppMethod* m, void* self, int* outValue);
+int Il2CppInvokeInt(const Il2CppMethod* m, void* self, int* outValue);
 
 // 枚举类的全部方法名(调试/探测用), 回调返回 0 可提前停止
 void Il2CppEnumMethods(void* klass, void (*cb)(const char* name, const char* retType, int paramCount, void* user), void* user);
