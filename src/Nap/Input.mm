@@ -75,10 +75,10 @@ static void *Invoke(Il2CppMethod *m, void *obj, void **args) {
 }
 
 static int ProbeInputReady(void) {
+    Il2CppMethod gProbeDevices;
 
     void *gClsIS = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem", "InputSystem");
     if (!gClsIS) return 0;
-    Il2CppMethod gProbeDevices;
     const char *s3[] = { "System.String", "System.String", "System.String" };
     Il2CppFindMethod(gClsIS, "AddDevice", 3, s3, &gAdd3);
     Il2CppFindMethod(gClsIS, "QueueEvent", 1, NULL, &gQueue);
