@@ -27,26 +27,6 @@
 typedef void (*FnSetRenderScale)(void* self, float scale);
 static FnSetRenderScale orig_setRenderScale;
 
-// 安全调用返回 int 的无参实例方法: 异常或返回空时给 fallback.
-static int SafeInvokeInt(const Il2CppMethod& m, void* self, int fallback) {
-    if (!m.info || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) return fallback;
-    void* exc = NULL;
-    void* boxed = gIl2CppApi.runtime_invoke(m.info, self, NULL, &exc);
-    if (!boxed || exc) return fallback;
-    void* raw = gIl2CppApi.object_unbox(boxed);
-    return raw ? *(int*)raw : fallback;
-}
-
-// 安全调用返回 bool 的无参实例方法.
-static bool SafeInvokeBool(const Il2CppMethod& m, void* self, bool fallback) {
-    if (!m.info || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) return fallback;
-    void* exc = NULL;
-    void* boxed = gIl2CppApi.runtime_invoke(m.info, self, NULL, &exc);
-    if (!boxed || exc) return fallback;
-    void* raw = gIl2CppApi.object_unbox(boxed);
-    return raw ? (*(uint8_t*)raw != 0) : fallback;
-}
-
 // 方法解析只做一次: Camera 类有 270 个方法, 每 0.35s 重新 Il2CppResolve 十次等于
 // 每秒上万次方法名比较. 结果缓存在这里, 失败也记下不再重试.
 typedef struct {
@@ -110,7 +90,7 @@ void DmResizeSceneTargets(void) {
         exc = NULL;
         void* tex = gIl2CppApi.runtime_invoke(getTarget.info, cam, NULL, &exc);
         if (!tex || exc) continue;
-        if (!SafeInvokeBool(created, tex, false)) continue;
+        if (!Il2CppInvokeBool(created, tex)) continue;
 
         Str* name = (Str*)gIl2CppApi.runtime_invoke(getName.info, tex, NULL, &exc);
         if (!name || name->length < 40 || name->length > 128) continue;
@@ -163,8 +143,8 @@ void DmResizeSceneTargets(void) {
         }
         if (ow == 0 || oh == 0) continue;
 
-        const int cw = SafeInvokeInt(getW, tex, -1);
-        const int ch = SafeInvokeInt(getH, tex, -1);
+        const int cw = Il2CppInvokeInt(getW, tex);
+        const int ch = Il2CppInvokeInt(getH, tex);
         if (cw != ow || ch != oh) continue;      // 已放大
 
         int nw = ow * DM_RT_SCALE, nh = oh * DM_RT_SCALE;
@@ -172,8 +152,8 @@ void DmResizeSceneTargets(void) {
         gIl2CppApi.runtime_invoke(setW.info, tex, (void*[]){ &nw }, &exc);
         gIl2CppApi.runtime_invoke(setH.info, tex, (void*[]){ &nh }, &exc);
 
-        bool ok = SafeInvokeBool(create, tex, false);
-        if (ok && SafeInvokeInt(getW, tex, -1) != nw) ok = false;
+        bool ok = Il2CppInvokeBool(create, tex);
+        if (ok && Il2CppInvokeInt(getW, tex) != nw) ok = false;
         DmLog("rt: [%s] %s  %dx%d -> %dx%d%s", camName, rtName, ow, oh, nw, nh,
               ok ? "" : " (失败,已回滚)");
     }
