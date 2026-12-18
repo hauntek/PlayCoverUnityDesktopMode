@@ -21,7 +21,6 @@ void DmLogImpl(const char *fmt, ...) {
 
 static void DmBoot(void);
 
-// PC UI 补丁依赖 il2cpp 已初始化, 失败则每 2 秒重试(最多 30 次)
 __attribute__((constructor)) static void DmEntry(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         DmBoot();
