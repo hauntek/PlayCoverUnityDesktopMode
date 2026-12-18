@@ -25,11 +25,11 @@ static const int kIPhonePlayer = 8;    // RuntimePlatform.IPhonePlayer
 static bool DmGcInit(void) {
     if (gGcReady) return true;
     if (!Il2CppFindMainImage(&gGcMain) || !gGcMain.textLo) {
-        DmError("gc: Image/__TEXT 不可用");
+        DmError("gcui: Image/__TEXT 不可用");
         return false;
     }
     gGcReady = 1;
-    DmLog("gc: Image __TEXT %p..%p fileOff=%#llx", (void *)gGcMain.textLo,
+    DmLog("gcui: Image __TEXT %p..%p fileOff=%#llx", (void *)gGcMain.textLo,
           (void *)gGcMain.textHi, (unsigned long long)gGcMain.textFileOff);
     return true;
 }
@@ -118,7 +118,7 @@ static int DmGcIsLayoutManagerInit(void *addr) {
     if (cur == NULL) {
         if (!DmGcMatchesLayoutManager(addr)) return 0;
         __atomic_store_n(&gGcLayoutInitFunc, addr, __ATOMIC_RELEASE);
-        DmLog("gc: found LayoutManager.Init callsite %p (off=%#lx)", addr,
+        DmLog("gcui: found LayoutManager.Init callsite %p (off=%#lx)", addr,
               (unsigned long)((uintptr_t)addr - gGcMain.textLo));
         return 1;
     }
@@ -130,7 +130,7 @@ static int DmGcIsInputManagerInit(void *addr) {
     if (cur == NULL) {
         if (!DmGcMatchesInputManager(addr)) return 0;
         __atomic_store_n(&gGcInputInitFunc, addr, __ATOMIC_RELEASE);
-        DmLog("gc: found InputManager.Init callsite %p (off=%#lx)", addr,
+        DmLog("gcui: found InputManager.Init callsite %p (off=%#lx)", addr,
               (unsigned long)((uintptr_t)addr - gGcMain.textLo));
         return 1;
     }
@@ -158,7 +158,7 @@ static int GcGetPlatform(void) {
 static int DmGcPatchGetPlatformByTrampoline(void *getPlatform) {
     void *isMobile = DmGcMethodCode("UnityEngine.CoreModule.dll", "UnityEngine",
                                     "Application", "get_isMobilePlatform");
-    if (!isMobile) { DmLog("gc: 未解析到 Application.get_isMobilePlatform"); return 0; }
+    if (!isMobile) { DmLog("gcui: 未解析到 Application.get_isMobilePlatform"); return 0; }
     uintptr_t imAddr = (uintptr_t)isMobile;
     if (!Il2CppInText(&gGcMain, imAddr, 8 + 12)) return 0;
     // 已经是我们的 trampoline 形态 (重试时读到自己写的写入) → 成功
@@ -170,18 +170,18 @@ static int DmGcPatchGetPlatformByTrampoline(void *getPlatform) {
         return 1;
     // 1) isMobilePlatform 改 return true
     const uint32_t rt[2] = { wantMov, wantRet };
-    if (!Il2CppPagePatch(isMobile, rt, 2)) { DmLog("gc: isMobilePlatform 写入失败"); return 0; }
+    if (!Il2CppPagePatch(isMobile, rt, 2)) { DmLog("gcui: isMobilePlatform 写入失败"); return 0; }
     // 2) trampoline 放在 isMobilePlatform+8
     void *tramp = (void *)(imAddr + 8);
     if (!DmGcRedirect(tramp, (void *)GcGetPlatform)) {
-        DmLog("gc: trampoline 写入失败 @%p", tramp);
+        DmLog("gcui: trampoline 写入失败 @%p", tramp);
         return 0;
     }
     // 3) get_platform 首条 B → trampoline
     const uint32_t b = DmGcBuildB(getPlatform, tramp);
-    if (!b) { DmLog("gc: BuildB 越界"); return 0; }
-    if (!Il2CppPagePatch(getPlatform, &b, 1)) { DmLog("gc: get_platform B 写入失败"); return 0; }
-    DmLog("gc: get_platform B -> trampoline=%p (isMobile=%p)", tramp, isMobile);
+    if (!b) { DmLog("gcui: BuildB 越界"); return 0; }
+    if (!Il2CppPagePatch(getPlatform, &b, 1)) { DmLog("gcui: get_platform B 写入失败"); return 0; }
+    DmLog("gcui: get_platform B -> trampoline=%p (isMobile=%p)", tramp, isMobile);
     return 1;
 }
 
@@ -191,29 +191,29 @@ static int DmGcApplyDesktopLayout(void) {
         void *a = DmGcMethodCode("Assembly-CSharp.dll", "MoleMole", "Miscs",
                                  "GetApplicationPlatform");
         if (!a) {
-            DmError("gc: 未解析到 Miscs.GetApplicationPlatform");
+            DmError("gcui: 未解析到 Miscs.GetApplicationPlatform");
             return 0;
         }
         gGcLayoutPatched = DmGcRedirect(a, (void *)GcGetApplicationPlatform);
-        DmLog("gc: GetApplicationPlatform=%p (off=%#lx) patched=%d", a,
+        DmLog("gcui: GetApplicationPlatform=%p (off=%#lx) patched=%d", a,
               (unsigned long)((uintptr_t)a - gGcMain.textLo), gGcLayoutPatched);
     }
     if (!gGcEnginePatched) {
         void *b = DmGcMethodCode("UnityEngine.CoreModule.dll", "UnityEngine",
                                  "Application", "get_platform");
         if (!b) {
-            DmError("gc: 未解析到 Application.get_platform");
+            DmError("gcui: 未解析到 Application.get_platform");
             return 0;
         }
         if (DmGcIsShortFunc(b))
             gGcEnginePatched = DmGcPatchGetPlatformByTrampoline(b);
         else
             gGcEnginePatched = DmGcRedirect(b, (void *)GcGetPlatform);
-        DmLog("gc: get_platform=%p (off=%#lx) patched=%d", b,
+        DmLog("gcui: get_platform=%p (off=%#lx) patched=%d", b,
               (unsigned long)((uintptr_t)b - gGcMain.textLo), gGcEnginePatched);
     }
     if (gGcLayoutPatched && gGcEnginePatched)
-        DmLog("gc: 平台判定改写 layout=1 device=1");
+        DmLog("gcui: 平台判定改写 layout=1 device=1");
     return (gGcLayoutPatched && gGcEnginePatched) ? 1 : 0;
 }
 
@@ -222,7 +222,7 @@ static void DmGcRetry(int attempt) {
         DmGcInputStart();
         return;
     }
-    if (attempt >= 30) { DmError("gc: 补丁重试 %d 次后放弃", attempt);
+    if (attempt >= 30) { DmError("gcui: 补丁重试 %d 次后放弃", attempt);
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2ull * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -232,6 +232,6 @@ static void DmGcRetry(int attempt) {
 
 // ===== PC UI 入口 =====
 void DmGcUiStart(void) {
-    DmLog("gc: PC UI 初始化");
+    DmLog("gcui: PC UI 初始化");
     DmGcRetry(0);
 }
