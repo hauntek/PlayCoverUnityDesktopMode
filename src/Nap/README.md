@@ -355,7 +355,6 @@ rt: 角色场景渲染目标放大已启动 (x2)
 - 键盘映射表 `kMacKeys[128]` 是固定表，新增键位需要补；
 - legacy `GetAxis` 只处理 `Horizontal`/`Vertical`；鼠标视角/滚轮走 InputSystem 的
   `Mouse.current`（虚拟 `FastMouse` 的 delta/scroll）；`gDx/gDy` 由 `QueueMouse()` 消费后立即清零；
-- 当前代码里**没有** `DmInputSetKey()`，legacy 键盘也没有 `GetKey` 系列 hook；
   legacy 键盘状态只通过 `gHeld` 被 `Horizontal/Vertical` 轴间接使用；
 - InputSystem 设备名是 `NapDesktopMouse` / `NapDesktopKeyboard`，是字符串不是函数命名；
 - 指针锁定/显示隐藏/焦点处理只在 `il2cpp_Core.mm`，本目录只提供 `want` 和回调；
