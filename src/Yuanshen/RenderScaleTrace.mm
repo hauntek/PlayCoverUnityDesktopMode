@@ -83,7 +83,6 @@ static bool GcRsIsWorldCamera(void *camera) {
     }
     if (!getName.info || !camera) return false;
 
-    if (!gIl2CppApi.runtime_invoke) return false;
     void *exception = NULL;
     void *name = gIl2CppApi.runtime_invoke(getName.info, camera, NULL, &exception);
     if (!name || exception) return false;
@@ -113,7 +112,6 @@ static void *GcRsMainCamera(void) {
     }
     if (!getMain.info) return NULL;
 
-    if (!gIl2CppApi.runtime_invoke) return NULL;
     void *exception = NULL;
     return gIl2CppApi.runtime_invoke(getMain.info, NULL, NULL, &exception);
 }
@@ -207,19 +205,17 @@ static void GcRsResolveScreen(void) {
     void *screen = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Screen");
     if (screen) {
         Il2CppMethod getW = { NULL, NULL }, getH = { NULL, NULL };
-        if (gIl2CppApi.runtime_invoke && gIl2CppApi.object_unbox) {
-            if (Il2CppFindMethod(screen, "get_width", 0, NULL, &getW) && getW.info) {
-                void *exception = NULL;
-                void *boxed = gIl2CppApi.runtime_invoke(getW.info, NULL, NULL, &exception);
-                if (boxed && !exception)
-                    gGcRsScreenW = *(int *)gIl2CppApi.object_unbox(boxed);
-            }
-            if (Il2CppFindMethod(screen, "get_height", 0, NULL, &getH) && getH.info) {
-                void *exception = NULL;
-                void *boxed = gIl2CppApi.runtime_invoke(getH.info, NULL, NULL, &exception);
-                if (boxed && !exception)
-                    gGcRsScreenH = *(int *)gIl2CppApi.object_unbox(boxed);
-            }
+        if (Il2CppFindMethod(screen, "get_width", 0, NULL, &getW) && getW.info) {
+            void *exception = NULL;
+            void *boxed = gIl2CppApi.runtime_invoke(getW.info, NULL, NULL, &exception);
+            if (boxed && !exception)
+                gGcRsScreenW = *(int *)gIl2CppApi.object_unbox(boxed);
+        }
+        if (Il2CppFindMethod(screen, "get_height", 0, NULL, &getH) && getH.info) {
+            void *exception = NULL;
+            void *boxed = gIl2CppApi.runtime_invoke(getH.info, NULL, NULL, &exception);
+            if (boxed && !exception)
+                gGcRsScreenH = *(int *)gIl2CppApi.object_unbox(boxed);
         }
     }
     if (gGcRsScreenW <= 0 || gGcRsScreenH <= 0) {
