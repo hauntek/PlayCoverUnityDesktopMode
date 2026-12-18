@@ -70,7 +70,7 @@ static void *Invoke(Il2CppMethod *m, void *obj, void **args) {
     if (!m || !m->info) return NULL;
     void *exc = NULL;
     void *r = gIl2CppApi.runtime_invoke(m->info, obj, args, &exc);
-    if (exc) { static int n; if (n++ < 3) DmLog("isys: invoke 异常"); }
+    if (exc) { static int n; if (n++ < 3) DmLog("zzzin: invoke 异常"); }
     return r;
 }
 
@@ -83,58 +83,38 @@ static Il2CppMethod gProbeDevices;
 //   2. InputSystem 起来了  —— devices 非 null(未建立时是 null, 建立后即使是空集合也非 null)
 static int ProbeInputReady(void) {
     if (gInputReady) return 1;
-    static double gateStart;
-    const double now = CACurrentMediaTime();
-    if (gateStart == 0.0) { gateStart = now; return 0; }
-    // 启动后至少等 3 秒再碰 il2cpp; 之后每 200ms 试一次, 避免每帧 runtime_invoke.
-    if (now - gateStart < 3.0) return 0;
-    static double nextTry;
-    if (now < nextTry) return 0;
-    nextTry = now + 0.2;
 
-    // 第 1 步: il2cpp 就绪?
-    static int domainUp;
-    if (!domainUp) {
-        Il2CppMethod mw = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "Screen", "get_width", 0, NULL);
-        if (!mw.info) return 0;
-        void *exc = NULL;
-        void *box = gIl2CppApi.runtime_invoke(mw.info, NULL, NULL, &exc);
-        if (!box || exc || !gIl2CppApi.object_unbox) return 0;
-        const int w = *(int *)gIl2CppApi.object_unbox(box);
-        if (w <= 0) return 0;
-        domainUp = 1;
-        DmLog("isys: il2cpp 已就绪 (Screen.width=%d)", w);
-    }
-
-    // 第 2 步: InputSystem 就绪? 顺带把它要用的三个方法解析好.
-    static const char *kAsm[] = { "Unity.InputSystem.dll", "UnityEngine.InputSystem.dll" };
     if (!gClsIS) {
-        for (int i = 0; i < 2 && !gClsIS; i++)
-            gClsIS = Il2CppClass(kAsm[i], "UnityEngine.InputSystem", "InputSystem");
+        gClsIS = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem", "InputSystem");
         if (!gClsIS) return 0;
-        const char *s3[] = { "System.String", "System.String", "System.String" };
-        Il2CppFindMethod(gClsIS, "AddDevice", 3, s3, &gAdd3);
-        Il2CppFindMethod(gClsIS, "QueueEvent", 1, NULL, &gQueue);
-        Il2CppFindMethod(gClsIS, "get_devices", 0, NULL, &gProbeDevices);
-        for (int i = 0; i < 2 && !gClsSE; i++)
-            gClsSE = Il2CppClass(kAsm[i], "UnityEngine.InputSystem.LowLevel", "StateEvent");
-        if (gClsSE) Il2CppFindMethod(gClsSE, "From", 3, NULL, &gFrom);
-        DmLog("isys: Add3=%p From=%p Queue=%p", gAdd3.info, gFrom.info, gQueue.info);
-        if (!gAdd3.info || !gFrom.info || !gQueue.info) return 0;
     }
+
+    if (!gClsSE) {
+        gClsSE = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem.LowLevel", "StateEvent");
+        if (!gClsSE) return 0;
+    }
+
+    const char *s3[] = { "System.String", "System.String", "System.String" };
+    Il2CppFindMethod(gClsIS, "AddDevice", 3, s3, &gAdd3);
+    Il2CppFindMethod(gClsIS, "QueueEvent", 1, NULL, &gQueue);
+    Il2CppFindMethod(gClsIS, "get_devices", 0, NULL, &gProbeDevices);
+    Il2CppFindMethod(gClsSE, "From", 3, NULL, &gFrom);
+
+    DmLog("zzzin: Add3=%p From=%p Queue=%p", gAdd3.info, gFrom.info, gQueue.info);
+    if (!gAdd3.info || !gFrom.info || !gQueue.info) return 0;
+
     if (!gProbeDevices.info) {
-        DmLog("isys: InputSystem.devices 不可用, 跳过就绪检查");
-        gInputReady = 1;
-        return 1;
+        DmLog("zzzin: InputSystem.devices 未解析");
+        return 0;
     }
     void *exc = NULL;
+    if (!gIl2CppApi.runtime_invoke) return 0;
     void *devices = gIl2CppApi.runtime_invoke(gProbeDevices.info, NULL, NULL, &exc);
     if (!devices || exc) return 0;
     gInputReady = 1;
-    DmLog("isys: InputSystem 已就绪");
+    DmLog("zzzin: InputSystem 已就绪");
     return 1;
 }
-
 
 static void CreateMouse(void);
 
@@ -152,13 +132,13 @@ static void CreateMouse(void) {
                     gIl2CppApi.string_new("NapDesktopMouse"),
                     gIl2CppApi.string_new("") };
     void *dev = Invoke(&gAdd3, NULL, a3);
-    if (!dev) { if (gTries % 5 == 0) DmLog("isys: AddDevice Mouse 第 %d 次为空", gTries); return; }
+    if (!dev) { if (gTries % 5 == 0) DmLog("zzzin: AddDevice Mouse 第 %d 次为空", gTries); return; }
     void *k = gIl2CppApi.object_get_class(dev);
     char *tn = k ? gIl2CppApi.type_get_name(gIl2CppApi.class_get_type(k)) : NULL;
-    DmLog("isys: AddDevice Mouse -> %p type=%s", dev, tn ? tn : "?");
+    DmLog("zzzin: AddDevice Mouse -> %p type=%s", dev, tn ? tn : "?");
     if (!tn || !strstr(tn, "Mouse")) return;
     gMouseDev = dev;
-    DmLog("isys: 虚拟鼠标就绪 %p", dev);
+    DmLog("zzzin: 虚拟鼠标就绪 %p", dev);
 }
 
 // KeyCode -> InputSystem Key 索引
@@ -196,7 +176,7 @@ static void QueueKeyboard(void) {
     if (!ev) return;
     const uint32_t evSize = *(const uint32_t *)((uint8_t *)ev + 4);
     if (evSize < 0x18u + 85u) {
-        static int n; if (n++ < 3) DmLog("isys: 键盘事件缓冲区过小 size=%u", evSize);
+        static int n; if (n++ < 3) DmLog("zzzin: 键盘事件缓冲区过小 size=%u", evSize);
         return;
     }
     memcpy((uint8_t *)ev + 0x18, gKbBits, 85);
@@ -215,15 +195,15 @@ static void EnsureKeyboard(void) {
     void *args[3] = { a, b, c };
     void *kb = Invoke(&gAdd3, NULL, args);
     if (!kb) {
-        if (gKbTries % 5 == 0) DmLog("isys: AddDevice Keyboard 第 %d 次为空", gKbTries);
+        if (gKbTries % 5 == 0) DmLog("zzzin: AddDevice Keyboard 第 %d 次为空", gKbTries);
         return;
     }
     void *k = gIl2CppApi.object_get_class(kb);
     char *tn = k ? gIl2CppApi.type_get_name(gIl2CppApi.class_get_type(k)) : NULL;
-    DmLog("isys: AddDevice Keyboard -> %p type=%s", kb, tn ? tn : "?");
+    DmLog("zzzin: AddDevice Keyboard -> %p type=%s", kb, tn ? tn : "?");
     if (!tn || !strstr(tn, "Keyboard")) return;
     gKbDev = kb;
-    DmLog("isys: 虚拟键盘就绪 %p", kb);
+    DmLog("zzzin: 虚拟键盘就绪 %p", kb);
 }
 
 // 投递鼠标状态: FastMouse 布局 (InputState 之后依次是 position/delta/scroll/buttons/clickCount)
@@ -303,12 +283,12 @@ static void QueueMouse(void) {
     Invoke(&gFrom, NULL, a);
     if (!ev) return;
     if (*(uint32_t *)((uint8_t *)ev + 0x14) != 0x4D4F5553u) {   // 'MOUS'
-        static int n; if (n++ < 3) DmLog("isys: 格式不符");
+        static int n; if (n++ < 3) DmLog("zzzin: 格式不符");
         return;
     }
     const uint32_t evSize = *(const uint32_t *)((uint8_t *)ev + 4);
     if (evSize < 0x38u) {
-        static int n; if (n++ < 3) DmLog("isys: 鼠标事件缓冲区过小 size=%u", evSize);
+        static int n; if (n++ < 3) DmLog("zzzin: 鼠标事件缓冲区过小 size=%u", evSize);
         return;
     }
     memcpy((uint8_t *)ev + 0x18, &gPosX, 4);
@@ -327,7 +307,7 @@ static void QueueMouse(void) {
         const void *p0 = gIl2CppApi.method_get_param(gQueue.info, 0);
         char *tn = p0 ? gIl2CppApi.type_get_name((void *)p0) : NULL;
         isStruct = (tn && strstr(tn, "InputEventPtr")) ? 1 : 0;
-        DmLog("isys: QueueEvent 参数=%s -> %s", tn ? tn : "?", isStruct ? "值" : "指针");
+        DmLog("zzzin: QueueEvent 参数=%s -> %s", tn ? tn : "?", isStruct ? "值" : "指针");
     }
     if (isStruct) { void *v[1] = { &ev }; Invoke(&gQueue, NULL, v); }
     else { void *v[1] = { ev }; Invoke(&gQueue, NULL, v); }
@@ -357,7 +337,7 @@ static void SendMouseButton(int btn, bool down) {
 static void WriteKeyState(int key, bool pressed) {
     if (!gInputReady) return;
     const int idx = DmKeyIndex(key);
-    if (idx <= 0) { static int n; if (n++ < 8) DmLog("isys: 键 %d 无映射", key); return; }
+    if (idx <= 0) { static int n; if (n++ < 8) DmLog("zzzin: 键 %d 无映射", key); return; }
     if (pressed) gKbBits[idx >> 3] |= (uint8_t)(1u << (idx & 7));
     else         gKbBits[idx >> 3] &= (uint8_t)~(1u << (idx & 7));
 }
@@ -449,7 +429,7 @@ static void ReapplyKeys(void) {
     UpdateGameCursor();
     // 虚拟设备在游戏就绪后主动创建, 不等第一次按键.
     // 必须先等输入栈真正就绪: AddDevice 内部会访问未初始化的静态管理器.
-    if (!ProbeInputReady()) return;
+
     EnsureMouse();
     EnsureKeyboard();
 
@@ -992,15 +972,17 @@ static void ResolveScreenSize(void) {
     void *scr = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Screen");
     if (scr) {
         Il2CppMethod mw = { NULL, NULL }, mh = { NULL, NULL };
-        if (Il2CppFindMethod(scr, "get_width", 0, NULL, &mw) && mw.info) {
-            void *exc = NULL;
-            void *box = gIl2CppApi.runtime_invoke(mw.info, NULL, NULL, &exc);
-            if (box && !exc && gIl2CppApi.object_unbox) gSW = *(int *)gIl2CppApi.object_unbox(box);
-        }
-        if (Il2CppFindMethod(scr, "get_height", 0, NULL, &mh) && mh.info) {
-            void *exc = NULL;
-            void *box = gIl2CppApi.runtime_invoke(mh.info, NULL, NULL, &exc);
-            if (box && !exc && gIl2CppApi.object_unbox) gSH = *(int *)gIl2CppApi.object_unbox(box);
+        if (gIl2CppApi.runtime_invoke && gIl2CppApi.object_unbox) {
+            if (Il2CppFindMethod(scr, "get_width", 0, NULL, &mw) && mw.info) {
+                void *exc = NULL;
+                void *box = gIl2CppApi.runtime_invoke(mw.info, NULL, NULL, &exc);
+                if (box && !exc) gSW = *(int *)gIl2CppApi.object_unbox(box);
+            }
+            if (Il2CppFindMethod(scr, "get_height", 0, NULL, &mh) && mh.info) {
+                void *exc = NULL;
+                void *box = gIl2CppApi.runtime_invoke(mh.info, NULL, NULL, &exc);
+                if (box && !exc) gSH = *(int *)gIl2CppApi.object_unbox(box);
+            }
         }
     }
     if (gSW <= 0 || gSH <= 0) {
