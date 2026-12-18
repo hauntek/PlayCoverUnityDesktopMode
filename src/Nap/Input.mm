@@ -16,17 +16,31 @@
 #include <dispatch/dispatch.h>
 #include <string.h>
 
-
-extern Il2CppImage gIl2CppFw;   // UnityFramework 镜像, icall 槽位在本镜像内
+typedef struct { float x, y; } ZzVec2;
+typedef struct { float x, y, z; } ZzVec3;
 
 static Il2CppImage gInImg;
+static Il2CppMethod gAdd3, gFrom, gQueue;
 static uint8_t gHeld[512];
 
+static void *gMouseDev, *gKbDev;
+static uint8_t gKbBits[96];              // InputSystem 键盘状态位图
+static volatile int sDirty;
+static uint16_t sButtons, sBtnDown, sBtnUp, sClickCount;
 static float gDx, gDy, gPosX, gPosY, gScrollX, gScrollY;
 static int gSW, gSH;
 static float gScaleX = 1.f, gScaleY = 1.f;
 static int gScaleReady;
 static uint8_t gSwallowedBtn[8];
+
+static float (*orig_getAxis)(void *);
+static float (*orig_getAxisRaw)(void *);
+static void (*orig_getMousePresent)(void);
+static void (*orig_getMousePosition)(ZzVec3 *);
+static void (*orig_getMouseScrollDelta)(ZzVec2 *);
+static bool (*orig_getMouseButton)(int32_t);
+static bool (*orig_getMouseButtonDown)(int32_t);
+static bool (*orig_getMouseButtonUp)(int32_t);
 
 static int Hook(void *klass, const char *name, int argc, void *repl, void **origOut) {
     Il2CppMethod m = { NULL, NULL };
@@ -35,7 +49,7 @@ static int Hook(void *klass, const char *name, int argc, void *repl, void **orig
         return 0;
     }
     char icall[160] = "";
-    void **slot = Il2CppFindIcallSlot(&gIl2CppFw, m.info, icall, sizeof icall);
+    void **slot = Il2CppFindIcallSlot(&gInImg, m.info, icall, sizeof icall);
     if (!slot) { DmLog("zzzin: hook %-22s 找不到 icall 槽位", name); return 0; }
     void* orig = *slot;
     if (!Il2CppInstallIcallHook(slot, repl, NULL)) { DmError("zzzin: hook %s 失败", name); return 0; }
@@ -58,13 +72,6 @@ static const char *StrChars(void *s, char *buf, size_t n) {
 
 // ---------------- InputSystem 虚拟设备 ----------------
 // 绝区零走 InputSystem: 键鼠状态通过 StateEvent 投递给虚拟 FastKeyboard / FastMouse.
-static void *gMouseDev, *gKbDev;
-static uint8_t gKbBits[96];              // InputSystem 键盘状态位图
-static int gTries, gKbTries;
-static volatile int sDirty;
-static uint16_t sButtons, sBtnDown, sBtnUp, sClickCount;
-
-static Il2CppMethod gAdd3, gFrom, gQueue;
 
 static void *Invoke(Il2CppMethod *m, void *obj, void **args) {
     if (!m || !m->info) return NULL;
@@ -101,7 +108,7 @@ static void EnsureMouse(void) {
 
 static void CreateMouse(void) {
     if (gMouseDev) return;
-    if (gTries > 20) return;
+    static int gTries;
     gTries++;
     void *a3[3] = { gIl2CppApi.string_new("Mouse"),
                     gIl2CppApi.string_new("NapDesktopMouse"),
@@ -159,9 +166,16 @@ static void QueueKeyboard(void) {
     Invoke(&gQueue, NULL, v);
 }
 
+static void CreateKeyboard(void);
+
 static void EnsureKeyboard(void) {
     if (gKbDev) return;
-    if (gKbTries >= 20) return;
+    CreateKeyboard();
+}
+
+static void CreateKeyboard(void) {
+    if (gKbDev) return;
+    static int gKbTries;
     gKbTries++;
     void *a = gIl2CppApi.string_new("Keyboard");
     void *b = gIl2CppApi.string_new("NapDesktopKeyboard");
@@ -183,18 +197,6 @@ static void EnsureKeyboard(void) {
 // 投递鼠标状态: FastMouse 布局 (InputState 之后依次是 position/delta/scroll/buttons/clickCount)
 // ---------------- legacy Input 回调 ----------------
 // 绝区零主体走 InputSystem, 但部分 UI(列表/地图缩放)读的是 legacy Input.
-typedef struct { float x, y; } ZzVec2;
-typedef struct { float x, y, z; } ZzVec3;
-
-// 每个被 hook 的方法各存一份原实现, 未命中的轴/调用转发回原函数.
-static float (*orig_getAxis)(void *);
-static float (*orig_getAxisRaw)(void *);
-static void (*orig_getMousePresent)(void);
-static void (*orig_getMousePosition)(ZzVec3 *);
-static void (*orig_getMouseScrollDelta)(ZzVec2 *);
-static bool (*orig_getMouseButton)(int32_t);
-static bool (*orig_getMouseButtonDown)(int32_t);
-static bool (*orig_getMouseButtonUp)(int32_t);
 
 // raw=1 表示 GetAxisRaw: 键盘轴取符号, 鼠标位移/滚轮按原始值返回.
 static float AxisValueEx(void *nameObj, int raw) {
