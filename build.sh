@@ -14,7 +14,7 @@ xcrun --sdk macosx clang -target arm64-apple-ios15.0-macabi \
   -isysroot "$SDK" \
   -iframework "$SUPPORT" \
   -dynamiclib -fobjc-arc -fblocks -O2 -std=c++20 -w \
-  -Xlinker -no_adhoc_codesign \
+  -Wl,-no_adhoc_codesign \
   -Isrc -Isrc/Core -Isrc/vendor/dobby/include \
   -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -framework ImageIO \
   -lc++ -o libUnityDesktopModeSkeleton.dylib \
