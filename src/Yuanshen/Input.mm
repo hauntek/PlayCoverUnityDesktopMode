@@ -741,15 +741,17 @@ static void ResolveScreenSize(void) {
     void *scr = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Screen");
     if (scr) {
         Il2CppMethod mw = { NULL, NULL }, mh = { NULL, NULL };
-        if (Il2CppFindMethod(scr, "get_width", 0, NULL, &mw) && mw.info) {
-            void *exc = NULL;
-            void *box = gIl2CppApi.runtime_invoke(mw.info, NULL, NULL, &exc);
-            if (box && !exc && gIl2CppApi.object_unbox) gSW = *(int *)gIl2CppApi.object_unbox(box);
-        }
-        if (Il2CppFindMethod(scr, "get_height", 0, NULL, &mh) && mh.info) {
-            void *exc = NULL;
-            void *box = gIl2CppApi.runtime_invoke(mh.info, NULL, NULL, &exc);
-            if (box && !exc && gIl2CppApi.object_unbox) gSH = *(int *)gIl2CppApi.object_unbox(box);
+        if (gIl2CppApi.runtime_invoke && gIl2CppApi.object_unbox) {
+            if (Il2CppFindMethod(scr, "get_width", 0, NULL, &mw) && mw.info) {
+                void *exc = NULL;
+                void *box = gIl2CppApi.runtime_invoke(mw.info, NULL, NULL, &exc);
+                if (box && !exc) gSW = *(int *)gIl2CppApi.object_unbox(box);
+            }
+            if (Il2CppFindMethod(scr, "get_height", 0, NULL, &mh) && mh.info) {
+                void *exc = NULL;
+                void *box = gIl2CppApi.runtime_invoke(mh.info, NULL, NULL, &exc);
+                if (box && !exc) gSH = *(int *)gIl2CppApi.object_unbox(box);
+            }
         }
     }
     if (gSW <= 0 || gSH <= 0) {
