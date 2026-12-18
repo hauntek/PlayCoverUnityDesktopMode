@@ -80,7 +80,6 @@ void DmResizeSceneTargets(void) {
     typedef struct { const void* klass; const void* monitor; const void* bounds; uintptr_t length; void* items[]; } Arr;
     typedef struct { const void* klass; const void* monitor; int32_t length; uint16_t chars[]; } Str;
 
-    if (!gIl2CppApi.runtime_invoke) return;
     void* exc = NULL;
     Arr* cams = (Arr*)gIl2CppApi.runtime_invoke(allCams.info, NULL, NULL, &exc);
     if (!cams || cams->bounds || cams->length > 64) return;
