@@ -24,7 +24,7 @@ static Il2CppMethod gAdd3, gFrom, gQueue;
 static uint8_t gHeld[512];
 
 static void *gMouseDev, *gKbDev;
-static uint8_t gKbBits[96];              // InputSystem 键盘状态位图
+static uint8_t gKbBits[14];              // InputSystem 键盘状态位图
 static volatile int sDirty;
 static uint16_t sButtons, sBtnDown, sBtnUp, sClickCount;
 static float gDx, gDy, gPosX, gPosY, gScrollX, gScrollY;
@@ -156,17 +156,16 @@ static void QueueKeyboard(void) {
     void *a[3] = { gKbDev, &ev, &alloc };
     Invoke(&gFrom, NULL, a);
     if (!ev) return;
-    if (*(uint32_t *)((uint8_t *)ev + 0x14) != 0x4B455942u) {   // 'KEYB'
+    if (*(uint32_t *)((uint8_t *)ev + 0x14) != 0x4B455953u) {   // 'KEYS'
         static int n; if (n++ < 3) DmLog("zzzin: 键盘格式不符");
         return;
     }
-    const uint32_t evSize = *(const uint32_t *)((uint8_t *)ev + 4);
-    if (evSize < 0x18u + 85u) {
+    const uint16_t evSize = *(const uint16_t *)((uint8_t *)ev + 4);
+    if (evSize < 0x18u + 14u) {
         static int n; if (n++ < 3) DmLog("zzzin: 键盘事件缓冲区过小 size=%u", evSize);
         return;
     }
-    memcpy((uint8_t *)ev + 0x18, gKbBits, 85);
-
+    memcpy((uint8_t *)ev + 0x18, gKbBits, 14);
     void *v[1] = { &ev };
     Invoke(&gQueue, NULL, v);
 }
@@ -267,8 +266,8 @@ static void QueueMouse(void) {
         static int n; if (n++ < 3) DmLog("zzzin: 鼠标格式不符");
         return;
     }
-    const uint32_t evSize = *(const uint32_t *)((uint8_t *)ev + 4);
-    if (evSize < 0x38u) {
+    const uint16_t evSize = *(const uint16_t *)((uint8_t *)ev + 4);
+    if (evSize < 0x18u + 30u) {
         static int n; if (n++ < 3) DmLog("zzzin: 鼠标事件缓冲区过小 size=%u", evSize);
         return;
     }
