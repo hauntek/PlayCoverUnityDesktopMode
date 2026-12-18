@@ -818,6 +818,6 @@ void DmGcInputStart(void) {
         DmError("gcin: Image 不可用");
         return;
     }
-    DmLog("gcin: 原神输入初始化");
+    DmLog("gcin: PC Input 初始化");
     DmGcInputRetry(0);
 }
