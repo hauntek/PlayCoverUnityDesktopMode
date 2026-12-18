@@ -1,22 +1,18 @@
-// 绝区零 renderScale 调用追踪 —— 只读
+// 绝区零 渲染分辨率改写:
+//   1) renderScale 倍率 x DM_RS_MULT —— hook UniversalRenderPipelineAsset.set_renderScale
+//   2) 名字以 RTUnit 开头的 RenderTexture 放大 DM_RT_SCALE 倍
 //
-// 目的: 在真实运行时确认 "谁在什么时候把 renderScale 设成了多少",
-//       尤其是切换 渲染精度(低/中/高) 时到底发生了什么.
+// set_renderScale 是有函数体的托管方法(见下方反汇编), 不是 icall 桩, 没有可替换的
+// icall 槽位 (Il2CppFindIcallSlot 找不到), 按 README 的规则只能用 DobbyHook 做内联 hook.
+// 它唯一的直接调用点是 GraphicSettings.SetRenderScale(3.4.0: bl @0x13b10f6c), 但调用点
+// 在 UnityFramework 里, dylib 与它的加载距离不保证落在 bl 的 ±128MB 内, 也不能可靠
+// 地改成 bl 到我们这里.
 //
-// 做法: 在 UniversalRenderPipelineAsset.set_renderScale 上加一个只读 hook,
-//       打印 (this, 传入倍率), 然后原样调用原函数. 不修改任何值.
-//
-// 依据(3.4.0 反汇编):
-//   set_renderScale @0x13c07f34:
-//       09: mov  x0, x19
-//       10: bl   ValidateRenderScale
-//       11: str  s0, [x19, #0xd0]     ; renderScale 存 +0xd0
-//   反汇编确认(前 12 条):
-//       03: mov x19, x0            ; x0 = this (不是 MethodInfo!)
-//       10: bl  ValidateRenderScale ; Validate(this)
-//       11: str s0, [x19, #0xd0]   ; s0 = 倍率
-//   这是原生方法, 签名就是:
-//        void set_renderScale(URPAsset* self, float scale)
+// 依据(3.4.0 反汇编, set_renderScale @0x13c07f34):
+//   09: mov  x0, x19
+//   10: bl   ValidateRenderScale
+//   11: str  s0, [x19, #0xd0]     ; renderScale 存 +0xd0
+//   签名就是: void set_renderScale(URPAsset* self, float scale)
 #include "runtime.h"
 
 #import <Foundation/Foundation.h>
@@ -24,10 +20,6 @@
 #include <dlfcn.h>
 #include "dobby.h"
 
-#define DM_RS_TRACE 1
-
-// 1 = 把游戏传入的倍率乘以 DM_RS_MULT; 0 = 原样透传(只观察)
-#define DM_RS_SCALE_ENABLE 1
 #define DM_RS_MULT 2.0f
 
 // 原生方法签名: (this, float)
@@ -36,30 +28,19 @@ static FnSetRenderScale orig_setRenderScale;
 
 static void HookSetRenderScale(void* self, float scale) {
     static int n;
-#if DM_RS_SCALE_ENABLE
     const float want = scale * DM_RS_MULT;
     if (n++ < 60) {
         DmLog("rstr: set_renderScale(self=%p, %.4f x %.1f -> %.4f) [#%d]",
               self, (double)scale, (double)DM_RS_MULT, (double)want, n);
     }
     if (orig_setRenderScale) orig_setRenderScale(self, want);
-#else
-    if (n++ < 60) {
-        DmLog("rstr: set_renderScale(self=%p, scale=%.4f) [#%d]", self, (double)scale, n);
-    }
-    if (orig_setRenderScale) orig_setRenderScale(self, scale);
-#endif
 }
-
-typedef float (*FnGetRenderScale)(void* self);
-static FnGetRenderScale real_getRenderScale;
 
 void DmResizeSceneTargets(void);
 static void DmSceneResizeStart(void);
 
 void DmZzzRenderScaleTraceStart(void) {
-#if DM_RS_TRACE
-    DmLog("rstr: ===== renderScale 调用追踪(只读) =====");
+    DmLog("rstr: ===== renderScale 倍率改写 =====");
     void* urp = Il2CppClass("Unity.RenderPipelines.Universal.Runtime.dll",
                             "UnityEngine.Rendering.Universal", "UniversalRenderPipelineAsset");
     if (!urp) { DmLog("rstr: 找不到 UniversalRenderPipelineAsset"); return; }
@@ -81,17 +62,7 @@ void DmZzzRenderScaleTraceStart(void) {
         }
     }
 
-    // getter(只记录地址, 供对照)
-    Il2CppMethod getter = { NULL, NULL };
-    if (Il2CppFindMethod(urp, "get_renderScale", 0, NULL, &getter) && getter.code) {
-        real_getRenderScale = (FnGetRenderScale)(uintptr_t)getter.code;
-        DmLog("rstr: get_renderScale @%p", getter.code);
-    }
-    DmLog("rstr: 现在去 设置->画面 把 渲染精度 在 低/中/高 之间切换, 每次都会打印");
     DmSceneResizeStart();
-#else
-    DmLog("rstr: 未启用");
-#endif
 }
 
 // 渲染目标放大
@@ -123,23 +94,48 @@ static bool SafeInvokeBool(const Il2CppMethod& m, void* self, bool fallback) {
     return raw ? (*(uint8_t*)raw != 0) : fallback;
 }
 
-void DmResizeSceneTargets(void) {
+// 方法解析只做一次: Camera 类有 270 个方法, 每 0.25s 重新 Il2CppResolve 十次等于
+// 每秒上万次方法名比较. 结果缓存在这里, 失败也记下不再重试.
+typedef struct {
+    Il2CppMethod allCams, getTarget, getName, getW, getH;
+    Il2CppMethod setW, setH, release, create, created;
+    int state;      // 0 未解析, 1 成功, -1 失败
+} DmRtApis;
+static DmRtApis sDmRt;
+
+static int DmRtResolve(void) {
+    if (sDmRt.state) return sDmRt.state > 0;
     const char* dll = "UnityEngine.CoreModule.dll";
-    Il2CppMethod allCams   = Il2CppResolve(dll, "UnityEngine", "Camera", "get_allCameras", 0, NULL);
-    Il2CppMethod getTarget = Il2CppResolve(dll, "UnityEngine", "Camera", "get_targetTexture", 0, NULL);
-    Il2CppMethod getName   = Il2CppResolve(dll, "UnityEngine", "Object", "get_name", 0, NULL);
-    Il2CppMethod getW      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "get_width", 0, NULL);
-    Il2CppMethod getH      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "get_height", 0, NULL);
-    Il2CppMethod setW      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "set_width", 1, NULL);
-    Il2CppMethod setH      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "set_height", 1, NULL);
-    Il2CppMethod release   = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "Release", 0, NULL);
-    Il2CppMethod create    = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "Create", 0, NULL);
-    Il2CppMethod created   = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "IsCreated", 0, NULL);
-    if (!allCams.code || !getTarget.code || !getName.code || !getW.code || !getH.code ||
-        !setW.code || !setH.code || !release.code || !create.code || !created.code) {
-        DmLog("rt: 方法解析失败");
-        return;
-    }
+    sDmRt.allCams   = Il2CppResolve(dll, "UnityEngine", "Camera", "get_allCameras", 0, NULL);
+    sDmRt.getTarget = Il2CppResolve(dll, "UnityEngine", "Camera", "get_targetTexture", 0, NULL);
+    sDmRt.getName   = Il2CppResolve(dll, "UnityEngine", "Object", "get_name", 0, NULL);
+    sDmRt.getW      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "get_width", 0, NULL);
+    sDmRt.getH      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "get_height", 0, NULL);
+    sDmRt.setW      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "set_width", 1, NULL);
+    sDmRt.setH      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "set_height", 1, NULL);
+    sDmRt.release   = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "Release", 0, NULL);
+    sDmRt.create    = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "Create", 0, NULL);
+    sDmRt.created   = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "IsCreated", 0, NULL);
+    const int ok = sDmRt.allCams.code && sDmRt.getTarget.code && sDmRt.getName.code &&
+                   sDmRt.getW.code && sDmRt.getH.code && sDmRt.setW.code && sDmRt.setH.code &&
+                   sDmRt.release.code && sDmRt.create.code && sDmRt.created.code;
+    sDmRt.state = ok ? 1 : -1;
+    if (!ok) DmLog("rt: 方法解析失败");
+    return ok;
+}
+
+void DmResizeSceneTargets(void) {
+    if (!DmRtResolve()) return;
+    const Il2CppMethod& allCams   = sDmRt.allCams;
+    const Il2CppMethod& getTarget = sDmRt.getTarget;
+    const Il2CppMethod& getName   = sDmRt.getName;
+    const Il2CppMethod& getW      = sDmRt.getW;
+    const Il2CppMethod& getH      = sDmRt.getH;
+    const Il2CppMethod& setW      = sDmRt.setW;
+    const Il2CppMethod& setH      = sDmRt.setH;
+    const Il2CppMethod& release   = sDmRt.release;
+    const Il2CppMethod& create    = sDmRt.create;
+    const Il2CppMethod& created   = sDmRt.created;
 
     // il2cpp 的数组 / 字符串内存布局
     typedef struct { const void* klass; const void* monitor; const void* bounds; uintptr_t length; void* items[]; } Arr;
