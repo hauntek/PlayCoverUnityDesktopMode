@@ -182,7 +182,7 @@ static void HookSetRenderScale(void* self, float scale) {
     static int n;
     const float want = scale * DM_RS_MULT;
     if (n++ < 60) {
-        DmLog("rstr: set_renderScale(self=%p, %.4f x %.1f -> %.4f) [#%d]",
+        DmLog("scale: set_renderScale(self=%p, %.4f x %.1f -> %.4f) [#%d]",
               self, (double)scale, (double)DM_RS_MULT, (double)want, n);
     }
     if (orig_setRenderScale) orig_setRenderScale(self, want);
