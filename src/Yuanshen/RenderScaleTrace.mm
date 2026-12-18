@@ -83,6 +83,7 @@ static bool GcRsIsWorldCamera(void *camera) {
     }
     if (!getName.info || !camera) return false;
 
+    if (!gIl2CppApi.runtime_invoke) return false;
     void *exception = NULL;
     void *name = gIl2CppApi.runtime_invoke(getName.info, camera, NULL, &exception);
     if (!name || exception) return false;
@@ -111,6 +112,8 @@ static void *GcRsMainCamera(void) {
         resolved = true;
     }
     if (!getMain.info) return NULL;
+
+    if (!gIl2CppApi.runtime_invoke) return NULL;
     void *exception = NULL;
     return gIl2CppApi.runtime_invoke(getMain.info, NULL, NULL, &exception);
 }
