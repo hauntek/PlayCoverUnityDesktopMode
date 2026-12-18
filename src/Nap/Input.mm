@@ -162,8 +162,15 @@ static void QueueKeyboard(void) {
         return;
     }
     memcpy((uint8_t *)ev + 0x18, gKbBits, 85);
-    void *v[1] = { &ev };
-    Invoke(&gQueue, NULL, v);
+    static int isStruct = -1;
+    if (isStruct < 0) {
+        const void *p0 = gIl2CppApi.method_get_param(gQueue.info, 0);
+        char *tn = p0 ? gIl2CppApi.type_get_name((void *)p0) : NULL;
+        isStruct = (tn && strstr(tn, "InputEventPtr")) ? 1 : 0;
+        DmLog("zzzin: QueueEvent 参数=%s -> %s", tn ? tn : "?", isStruct ? "值" : "指针");
+    }
+    if (isStruct) { void *v[1] = { &ev }; Invoke(&gQueue, NULL, v); }
+    else { void *v[1] = { ev }; Invoke(&gQueue, NULL, v); }
 }
 
 static void CreateKeyboard(void);
