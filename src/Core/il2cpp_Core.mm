@@ -1009,27 +1009,22 @@ Il2CppMethod Il2CppResolve(const char* assemblyName, const char* ns, const char*
     return m;
 }
 
-int Il2CppInvokeBool(const Il2CppMethod* m, void* self, int* outValue) {
-    if (!m || !m->info || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) return 0;
+bool Il2CppInvokeBool(const Il2CppMethod* m, void* self, bool fallback) {
+    if (!m || !m->info || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) return fallback;
     void* exc = NULL;
     void* boxed = gIl2CppApi.runtime_invoke(m->info, self, NULL, &exc);
-    if (exc || !boxed) return 0;
+    if (!boxed || exc) return fallback;
     void* raw = gIl2CppApi.object_unbox(boxed);
-    if (!raw) return 0;
-    // bool 在 il2cpp 里占 1 字节, 按 uint8_t 读, 不能按 int 读.
-    if (outValue) *outValue = (*(uint8_t*)raw != 0) ? 1 : 0;
-    return 1;
+    return raw ? (*(uint8_t*)raw != 0) : fallback;
 }
 
-int Il2CppInvokeInt(const Il2CppMethod* m, void* self, int* outValue) {
-    if (!m || !m->info || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) return 0;
+int Il2CppInvokeInt(const Il2CppMethod* m, void* self, int fallback) {
+    if (!m || !m->info || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) return fallback;
     void* exc = NULL;
     void* boxed = gIl2CppApi.runtime_invoke(m->info, self, NULL, &exc);
-    if (exc || !boxed) return 0;
+    if (!boxed || exc) return fallback;
     void* raw = gIl2CppApi.object_unbox(boxed);
-    if (!raw) return 0;
-    if (outValue) *outValue = *(int*)raw;
-    return 1;
+    return raw ? *(int*)raw : fallback;
 }
 
 void Il2CppEnumMethods(void* klass, void (*cb)(const char*, const char*, int, void*), void* user) {
