@@ -21,57 +21,11 @@
 #include "dobby.h"
 
 #define DM_RS_MULT 2.0f
+#define DM_RT_SCALE 2
 
 // 原生方法签名: (this, float)
 typedef void (*FnSetRenderScale)(void* self, float scale);
 static FnSetRenderScale orig_setRenderScale;
-
-static void HookSetRenderScale(void* self, float scale) {
-    static int n;
-    const float want = scale * DM_RS_MULT;
-    if (n++ < 60) {
-        DmLog("rstr: set_renderScale(self=%p, %.4f x %.1f -> %.4f) [#%d]",
-              self, (double)scale, (double)DM_RS_MULT, (double)want, n);
-    }
-    if (orig_setRenderScale) orig_setRenderScale(self, want);
-}
-
-void DmResizeSceneTargets(void);
-static void DmSceneResizeStart(void);
-
-void DmZzzRenderScaleTraceStart(void) {
-    DmLog("rstr: ===== renderScale 倍率改写 =====");
-    void* urp = Il2CppClass("Unity.RenderPipelines.Universal.Runtime.dll",
-                            "UnityEngine.Rendering.Universal", "UniversalRenderPipelineAsset");
-    if (!urp) { DmLog("rstr: 找不到 UniversalRenderPipelineAsset"); return; }
-
-    // setter
-    Il2CppMethod setter = { NULL, NULL };
-    if (!Il2CppFindMethod(urp, "set_renderScale", 1, NULL, &setter) || !setter.code) {
-        DmLog("rstr: 找不到 set_renderScale");
-    } else {
-        Dl_info info; memset(&info, 0, sizeof info);
-        const uintptr_t off = dladdr(setter.code, &info) && info.dli_fbase
-                              ? (uintptr_t)setter.code - (uintptr_t)info.dli_fbase : 0;
-        if (DobbyHook((void*)(uintptr_t)setter.code, (void*)HookSetRenderScale,
-                      (void**)&orig_setRenderScale) == 0) {
-            DmLog("rstr: set_renderScale 已 hook %p (镜像偏移 0x%lx)", setter.code, (unsigned long)off);
-        } else {
-            DmLog("rstr: set_renderScale hook 失败");
-        }
-    }
-
-    DmSceneResizeStart();
-}
-
-// 渲染目标放大
-//   游戏里不少界面(ESC 角色界面 / 主界面背景 3D / 其它)走的是自己的 RenderTexture,
-//   尺寸写死在名字里(RTUnit<N>,<Xxx>_<W>x<H>_ARGB32), 不经过 set_renderScale,
-//   所以切低/中/高 时这些界面一直是原尺寸, 看着糊.
-//   这里每 0.25 秒扫一遍所有相机的 targetTexture, 名字是 RTUnit 开头的就按
-//   DM_RT_SCALE 放大重建.
-#define DM_RT_SCALE 2
-
 
 // 安全调用返回 int 的无参实例方法: 异常或返回空时给 fallback.
 static int SafeInvokeInt(const Il2CppMethod& m, void* self, int fallback) {
@@ -93,7 +47,7 @@ static bool SafeInvokeBool(const Il2CppMethod& m, void* self, bool fallback) {
     return raw ? (*(uint8_t*)raw != 0) : fallback;
 }
 
-// 方法解析只做一次: Camera 类有 270 个方法, 每 0.25s 重新 Il2CppResolve 十次等于
+// 方法解析只做一次: Camera 类有 270 个方法, 每 0.35s 重新 Il2CppResolve 十次等于
 // 每秒上万次方法名比较. 结果缓存在这里, 失败也记下不再重试.
 typedef struct {
     Il2CppMethod allCams, getTarget, getName, getW, getH;
@@ -123,6 +77,12 @@ static int DmRtResolve(void) {
     return ok;
 }
 
+// 渲染目标放大
+//   游戏里不少界面(ESC 角色界面 / 主界面背景 3D / 其它)走的是自己的 RenderTexture,
+//   尺寸写死在名字里(RTUnit<N>,<Xxx>_<W>x<H>_ARGB32), 不经过 set_renderScale,
+//   所以切低/中/高 时这些界面一直是原尺寸, 看着糊.
+//   这里每 0.35 秒扫一遍所有相机的 targetTexture, 名字是 RTUnit 开头的就按
+//   DM_RT_SCALE 放大重建.
 void DmResizeSceneTargets(void) {
     if (!DmRtResolve()) return;
     const Il2CppMethod& allCams   = sDmRt.allCams;
@@ -218,10 +178,41 @@ void DmResizeSceneTargets(void) {
     }
 }
 
-static void DmSceneResizeStart(void) {
+static void HookSetRenderScale(void* self, float scale) {
+    static int n;
+    const float want = scale * DM_RS_MULT;
+    if (n++ < 60) {
+        DmLog("rstr: set_renderScale(self=%p, %.4f x %.1f -> %.4f) [#%d]",
+              self, (double)scale, (double)DM_RS_MULT, (double)want, n);
+    }
+    if (orig_setRenderScale) orig_setRenderScale(self, want);
+}
+
+void DmZzzRenderScaleTraceStart(void) {
+
+    void* urp = Il2CppClass("Unity.RenderPipelines.Universal.Runtime.dll",
+                            "UnityEngine.Rendering.Universal", "UniversalRenderPipelineAsset");
+    if (!urp) { DmLog("scale: 找不到 UniversalRenderPipelineAsset"); return; }
+
+    // setter
+    Il2CppMethod setter = { NULL, NULL };
+    if (!Il2CppFindMethod(urp, "set_renderScale", 1, NULL, &setter) || !setter.code) {
+        DmLog("scale: 找不到 set_renderScale");
+    } else {
+        Dl_info info; memset(&info, 0, sizeof info);
+        const uintptr_t off = dladdr(setter.code, &info) && info.dli_fbase
+                              ? (uintptr_t)setter.code - (uintptr_t)info.dli_fbase : 0;
+        if (DobbyHook((void*)(uintptr_t)setter.code, (void*)HookSetRenderScale, (void**)&orig_setRenderScale) == 0) {
+            DmLog("scale: UniversalRenderPipelineAsset.set_renderScale 已 hook %p (镜像偏移 0x%lx)",
+                  setter.code, (unsigned long)off);
+        } else {
+            DmLog("scale: UniversalRenderPipelineAsset.set_renderScale hook 失败");
+        }
+    }
+
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         DmLog("rt: 角色场景渲染目标放大已启动 (x%d)", DM_RT_SCALE);
-        [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(__unused NSTimer* t) {
+        [NSTimer scheduledTimerWithTimeInterval:0.35 repeats:YES block:^(__unused NSTimer* t) {
             DmResizeSceneTargets();
         }];
     });
