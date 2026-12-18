@@ -1062,6 +1062,6 @@ void DmZzzInputStart(void) {
         DmError("zzin: UnityFramework 不可用");
         return;
     }
-    DmLog("zzin: 绝区零输入初始化");
+    DmLog("zzin: PC Input 初始化");
     DmZzzInputRetry(0);
 }
