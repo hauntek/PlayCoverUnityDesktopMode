@@ -125,7 +125,10 @@ static int DmZzzApplyDesktopLayout(void) {
 }
 
 static void DmZzzRetry(int attempt) {
-    if (DmZzzApplyDesktopLayout()) return;
+    if (DmZzzApplyDesktopLayout()) {
+        DmZzzInputStart();
+        return;
+    }
     if (attempt >= 30) { DmError("zzz: 补丁重试 %d 次后放弃", attempt);
         return;
     }
