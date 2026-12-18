@@ -446,12 +446,12 @@ static void UpdatePosFromCursor(void);
 static void UpdateGameCursor(void);
 
 static void ReapplyKeys(void) {
+    UpdateGameCursor();
     // 虚拟设备在游戏就绪后主动创建, 不等第一次按键.
     // 必须先等输入栈真正就绪: AddDevice 内部会访问未初始化的静态管理器.
     if (!ProbeInputReady()) return;
     EnsureMouse();
     EnsureKeyboard();
-    UpdateGameCursor();
 
     // 不做 CGEventSourceKeyState 物理校验, 键保持到 keyUp/失焦.
     // 定时器只负责: 失焦时清空状态, 指针未锁定时刷新鼠标位置并投递.
