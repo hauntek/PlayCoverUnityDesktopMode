@@ -1009,22 +1009,26 @@ Il2CppMethod Il2CppResolve(const char* assemblyName, const char* ns, const char*
     return m;
 }
 
-int Il2CppInvokeBool(const Il2CppMethod* m, int* outValue) {
-    if (!m || !m->info) return 0;
+int Il2CppInvokeBool(const Il2CppMethod* m, void* self, int* outValue) {
+    if (!m || !m->info || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) return 0;
     void* exc = NULL;
-    void* boxed = gIl2CppApi.runtime_invoke(m->info, NULL, NULL, &exc);
+    void* boxed = gIl2CppApi.runtime_invoke(m->info, self, NULL, &exc);
     if (exc || !boxed) return 0;
-    int v = *(int*)gIl2CppApi.object_unbox(boxed);
-    if (outValue) *outValue = v;
+    void* raw = gIl2CppApi.object_unbox(boxed);
+    if (!raw) return 0;
+    // bool 在 il2cpp 里占 1 字节, 按 uint8_t 读, 不能按 int 读.
+    if (outValue) *outValue = (*(uint8_t*)raw != 0) ? 1 : 0;
     return 1;
 }
 
-int Il2CppInvokeInt(const Il2CppMethod* m, int* outValue) {
-    if (!m || !m->info) return 0;
+int Il2CppInvokeInt(const Il2CppMethod* m, void* self, int* outValue) {
+    if (!m || !m->info || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) return 0;
     void* exc = NULL;
-    void* boxed = gIl2CppApi.runtime_invoke(m->info, NULL, NULL, &exc);
+    void* boxed = gIl2CppApi.runtime_invoke(m->info, self, NULL, &exc);
     if (exc || !boxed) return 0;
-    if (outValue) *outValue = *(int*)gIl2CppApi.object_unbox(boxed);
+    void* raw = gIl2CppApi.object_unbox(boxed);
+    if (!raw) return 0;
+    if (outValue) *outValue = *(int*)raw;
     return 1;
 }
 
