@@ -935,14 +935,15 @@ int il2cpp_ApiInit(void) {
     // 解析链必需项: 缺了就没法按名字定位类/方法.
     if (!gIl2CppApi.domain_get || !gIl2CppApi.domain_assembly_open || !gIl2CppApi.assembly_get_image
         || !gIl2CppApi.class_from_name || !gIl2CppApi.class_get_methods || !gIl2CppApi.method_get_name
-        || !gIl2CppApi.method_get_param_count || !gIl2CppApi.method_get_param || !gIl2CppApi.type_get_name) {
+        || !gIl2CppApi.method_get_param_count || !gIl2CppApi.method_get_param || !gIl2CppApi.type_get_name
+        || !gIl2CppApi.string_new || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) {
         Il2CppLog("api: 关键项缺失, 停用\n");
         return 0;
     }
-    if (!gIl2CppApi.string_new || !gIl2CppApi.string_length || !gIl2CppApi.string_chars)
+    if (!gIl2CppApi.string_length || !gIl2CppApi.string_chars)
         Il2CppLog("api: 字符串项缺失, Il2CppApiSelfTest 会失败\n");
-    if (!gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox || !gIl2CppApi.object_new)
-        Il2CppLog("api: 对象/调用项缺失\n");
+    if (!gIl2CppApi.object_new)
+        Il2CppLog("api: object_new 缺失\n");
     Il2CppLog("api: 就绪\n");
     return 1;
 }
@@ -1010,7 +1011,7 @@ Il2CppMethod Il2CppResolve(const char* assemblyName, const char* ns, const char*
 }
 
 bool Il2CppInvokeBool(const Il2CppMethod* m, void* self, bool fallback) {
-    if (!m || !m->info || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) return fallback;
+    if (!m || !m->info) return fallback;
     void* exc = NULL;
     void* boxed = gIl2CppApi.runtime_invoke(m->info, self, NULL, &exc);
     if (!boxed || exc) return fallback;
@@ -1019,7 +1020,7 @@ bool Il2CppInvokeBool(const Il2CppMethod* m, void* self, bool fallback) {
 }
 
 int Il2CppInvokeInt(const Il2CppMethod* m, void* self, int fallback) {
-    if (!m || !m->info || !gIl2CppApi.runtime_invoke || !gIl2CppApi.object_unbox) return fallback;
+    if (!m || !m->info) return fallback;
     void* exc = NULL;
     void* boxed = gIl2CppApi.runtime_invoke(m->info, self, NULL, &exc);
     if (!boxed || exc) return fallback;
