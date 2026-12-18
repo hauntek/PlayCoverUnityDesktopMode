@@ -4,6 +4,5 @@
 void DmZzzEntry(void) {
     DmLog("zzz: 绝区零入口已启用");
     DmZzzUiStart();
-    DmZzzInputStart();
     DmZzzRenderScaleTraceStart();
 }
