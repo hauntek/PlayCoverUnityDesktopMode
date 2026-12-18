@@ -74,44 +74,18 @@ static void *Invoke(Il2CppMethod *m, void *obj, void **args) {
     return r;
 }
 
-// 输入栈就绪标志: 只在 ReapplyKeys 里探测, 其余入口直接读它.
-static int gInputReady;
-static Il2CppMethod gProbeDevices;
-
-// 探测输入栈是否可用. 分两步, 都成功后置 gInputReady:
-//   1. il2cpp 自身起来了   —— Screen.get_width 能拿到正数(没起来时任何 il2cpp 调用都可能崩)
-//   2. InputSystem 起来了  —— devices 非 null(未建立时是 null, 建立后即使是空集合也非 null)
 static int ProbeInputReady(void) {
-    if (gInputReady) return 1;
 
-    static int domainUp;
-    if (!domainUp) {
-        Il2CppMethod mw = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "Screen", "get_width", 0, NULL);
-        if (!mw.info) return 0;
-
-        if (!gIl2CppApi.runtime_invoke && !gIl2CppApi.object_unbox) return 0;
-        void *exc = NULL;
-        void *box = gIl2CppApi.runtime_invoke(mw.info, NULL, NULL, &exc);
-        if (!box || exc) return 0;
-        const int w = *(int *)gIl2CppApi.object_unbox(box);
-        if (w <= 0) return 0;
-        domainUp = 1;
-    }
-
-    if (!gClsIS) {
-        gClsIS = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem", "InputSystem");
-        if (!gClsIS) return 0;
-    }
-
-    if (!gClsSE) {
-        gClsSE = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem.LowLevel", "StateEvent");
-        if (!gClsSE) return 0;
-    }
-
+    void *gClsIS = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem", "InputSystem");
+    if (!gClsIS) return 0;
+    Il2CppMethod gProbeDevices;
     const char *s3[] = { "System.String", "System.String", "System.String" };
     Il2CppFindMethod(gClsIS, "AddDevice", 3, s3, &gAdd3);
     Il2CppFindMethod(gClsIS, "QueueEvent", 1, NULL, &gQueue);
     Il2CppFindMethod(gClsIS, "get_devices", 0, NULL, &gProbeDevices);
+
+    void *gClsSE = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem.LowLevel", "StateEvent");
+    if (!gClsSE) return 0;
     Il2CppFindMethod(gClsSE, "From", 3, NULL, &gFrom);
 
     DmLog("zzzin: Add3=%p From=%p Queue=%p", gAdd3.info, gFrom.info, gQueue.info);
@@ -121,10 +95,11 @@ static int ProbeInputReady(void) {
         DmLog("zzzin: InputSystem.devices 未解析");
         return 0;
     }
+    if (!gIl2CppApi.runtime_invoke) return 0;
     void *exc = NULL;
     void *devices = gIl2CppApi.runtime_invoke(gProbeDevices.info, NULL, NULL, &exc);
     if (!devices || exc) return 0;
-    gInputReady = 1;
+
     DmLog("zzzin: InputSystem 已就绪");
     return 1;
 }
@@ -133,12 +108,11 @@ static void CreateMouse(void);
 
 static void EnsureMouse(void) {
     if (gMouseDev) return;
-    if (!gInputReady) return;
     CreateMouse();
 }
 
 static void CreateMouse(void) {
-    if (gMouseDev || !gInputReady) return;
+    if (gMouseDev) return;
     if (gTries > 20) return;
     gTries++;
     void *a3[3] = { gIl2CppApi.string_new("Mouse"),
@@ -199,7 +173,6 @@ static void QueueKeyboard(void) {
 
 static void EnsureKeyboard(void) {
     if (gKbDev) return;
-    if (!gInputReady) return;
     if (gKbTries >= 20) return;
     gKbTries++;
     void *a = gIl2CppApi.string_new("Keyboard");
@@ -332,7 +305,6 @@ static void QueueMouse(void) {
 // 鼠标按键: 0=左 1=右 2=中, 写 FastMouse 的 buttons 位并投递
 static void SendMouseButton(int btn, bool down) {
     if (btn < 0 || btn > 4) return;
-    if (!gInputReady) return;
     EnsureMouse();
     const uint16_t bit = (uint16_t)(1u << btn);
     if (down) {
@@ -348,7 +320,6 @@ static void SendMouseButton(int btn, bool down) {
 
 // 写键状态到 InputSystem 键盘位图并投递
 static void WriteKeyState(int key, bool pressed) {
-    if (!gInputReady) return;
     const int idx = DmKeyIndex(key);
     if (idx <= 0) { static int n; if (n++ < 8) DmLog("zzzin: 键 %d 无映射", key); return; }
     if (pressed) gKbBits[idx >> 3] |= (uint8_t)(1u << (idx & 7));
@@ -358,7 +329,6 @@ static void WriteKeyState(int key, bool pressed) {
 static void SendKey(int code, bool down) {
     if (code < 0 || code >= 512) return;
     gHeld[code] = down ? 1 : 0;
-    if (!gInputReady) return;
     WriteKeyState(code, down);
     EnsureKeyboard();
     if (gKbDev) QueueKeyboard();
@@ -367,7 +337,7 @@ static void SendKey(int code, bool down) {
 static void ReleaseAllKeys(void) {
     int any = 0;
     for (int k = 0; k < 512; k++) {
-        if (gHeld[k]) { gHeld[k] = 0; if (gInputReady) { WriteKeyState(k, false); any = 1; } }
+        if (gHeld[k]) { gHeld[k] = 0; WriteKeyState(k, false); any = 1; }
     }
     if (any && gKbDev) QueueKeyboard();
 }
@@ -496,7 +466,7 @@ static unsigned short EvUShort(id ev, NSString *sel) {
     return ((unsigned short (*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(sel));
 }
 
-static void ResolveScreenSize(void);
+static bool ResolveScreenSize(void);
 
 // 不用已废弃的 UIApplication.keyWindow; 从当前 UIWindowScene 取 key window.
 static UIWindow *GcKeyWindow(void) {
@@ -980,7 +950,7 @@ static void StartReapply(void) {
     dispatch_resume(timer);
 }
 
-static void ResolveScreenSize(void) {
+static bool ResolveScreenSize(void) {
     gSW = gSH = 0;
     void *scr = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Screen");
     if (scr) {
@@ -999,17 +969,15 @@ static void ResolveScreenSize(void) {
         }
     }
     if (gSW <= 0 || gSH <= 0) {
-        UIScreen *s = [UIScreen mainScreen];
-        const CGRect b = s.bounds;
-        const CGFloat sc = s.scale;
-        gSW = (int)(b.size.width * sc);
-        gSH = (int)(b.size.height * sc);
+        return false;
     }
     DmLog("zzzin: screen=%dx%d", gSW, gSH);
+    return true;
 }
 
 static int Install(void) {
     if (!gInImg.textLo) return 0;
+    if (!ResolveScreenSize()) return 0;
     void *input = Il2CppClass("UnityEngine.InputLegacyModule.dll", "UnityEngine", "Input");
     if (!input) { DmError("zzzin: Input 类未就绪"); return 0; }
     if (!ProbeInputReady()) { DmError("zzzin: InputSystem 未就绪"); return 0; }
@@ -1032,7 +1000,6 @@ static int Install(void) {
     if (hooks < 8) { DmLog("zzzin: Input hooks 只装成 %d 个", hooks); return 0; }
 
     Il2CppTextInputObserve();
-    ResolveScreenSize();
     InstallInputSource();
     InstallGameCursor();
     Il2CppPointerInstall(GcPointerWants, GcPointerLost, GcPointerGained);
