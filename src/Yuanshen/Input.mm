@@ -279,7 +279,7 @@ static unsigned short EvUShort(id ev, NSString *sel) {
     return ((unsigned short (*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(sel));
 }
 
-static void ResolveScreenSize(void);
+static bool ResolveScreenSize(void);
 
 // 不用已废弃的 UIApplication.keyWindow; 从当前 UIWindowScene 取 key window.
 static UIWindow *GcKeyWindow(void) {
@@ -736,7 +736,7 @@ static void StartReapply(void) {
     dispatch_resume(timer);
 }
 
-static void ResolveScreenSize(void) {
+static bool ResolveScreenSize(void) {
     gSW = gSH = 0;
     void *scr = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Screen");
     if (scr) {
@@ -755,17 +755,15 @@ static void ResolveScreenSize(void) {
         }
     }
     if (gSW <= 0 || gSH <= 0) {
-        UIScreen *s = [UIScreen mainScreen];
-        const CGRect b = s.bounds;
-        const CGFloat sc = s.scale;
-        gSW = (int)(b.size.width * sc);
-        gSH = (int)(b.size.height * sc);
+        return false;
     }
     DmLog("gcin: screen=%dx%d", gSW, gSH);
+    return true;
 }
 
 static int Install(void) {
     if (!gInImg.textLo) return 0;
+    if (!ResolveScreenSize()) return 0;
     void *input = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Input");
     if (!input) { DmError("gcin: Input 类未就绪"); return 0; }
     if (!ResolveState()) { DmError("gcin: UnityInputState 未就绪"); return 0; }
@@ -796,7 +794,6 @@ static int Install(void) {
     if (hooks < 4) { DmLog("gcin: Input hooks 只装成 %d 个", hooks); return 0; }
 
     Il2CppTextInputObserve();     // 监听 UITextField/UITextView 焦点, 供 Il2CppTextInputFocused 判定
-    ResolveScreenSize();
     InstallInputSource();
     InstallGameCursor();
     Il2CppPointerInstall(GcPointerWants, GcPointerLost, GcPointerGained);
