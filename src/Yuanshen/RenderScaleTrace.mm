@@ -252,7 +252,4 @@ void DmGcRenderScaleStart(void) {
     [NSTimer scheduledTimerWithTimeInterval:GC_APPLY_INTERVAL repeats:YES block:^(__unused NSTimer *timer) {
         GcRsRefresh();
     }];
-    DmLog("scale: 屏幕 %dx%d, 档位映射 极低%.1f%% 低%.1f%% 中%.1f%% 高%.1f%%",
-          gGcRsScreenW, gGcRsScreenH, GC_SCALE_VERY_LOW / 10.0, GC_SCALE_LOW / 10.0,
-          GC_SCALE_MEDIUM / 10.0, GC_SCALE_HIGH / 10.0);
 }
