@@ -90,7 +90,7 @@ void DmResizeSceneTargets(void) {
         exc = NULL;
         void* tex = gIl2CppApi.runtime_invoke(getTarget.info, cam, NULL, &exc);
         if (!tex || exc) continue;
-        if (!Il2CppInvokeBool(created, tex)) continue;
+        if (!Il2CppInvokeBool(&created, tex)) continue;
 
         Str* name = (Str*)gIl2CppApi.runtime_invoke(getName.info, tex, NULL, &exc);
         if (!name || name->length < 40 || name->length > 128) continue;
@@ -143,8 +143,8 @@ void DmResizeSceneTargets(void) {
         }
         if (ow == 0 || oh == 0) continue;
 
-        const int cw = Il2CppInvokeInt(getW, tex);
-        const int ch = Il2CppInvokeInt(getH, tex);
+        const int cw = Il2CppInvokeInt(&getW, tex);
+        const int ch = Il2CppInvokeInt(&getH, tex);
         if (cw != ow || ch != oh) continue;      // 已放大
 
         int nw = ow * DM_RT_SCALE, nh = oh * DM_RT_SCALE;
@@ -152,8 +152,8 @@ void DmResizeSceneTargets(void) {
         gIl2CppApi.runtime_invoke(setW.info, tex, (void*[]){ &nw }, &exc);
         gIl2CppApi.runtime_invoke(setH.info, tex, (void*[]){ &nh }, &exc);
 
-        bool ok = Il2CppInvokeBool(create, tex);
-        if (ok && Il2CppInvokeInt(getW, tex) != nw) ok = false;
+        bool ok = Il2CppInvokeBool(&create, tex);
+        if (ok && Il2CppInvokeInt(&getW, tex) != nw) ok = false;
         DmLog("rt: [%s] %s  %dx%d -> %dx%d%s", camName, rtName, ow, oh, nw, nh,
               ok ? "" : " (失败,已回滚)");
     }
