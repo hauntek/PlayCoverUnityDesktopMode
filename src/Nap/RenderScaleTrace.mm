@@ -53,12 +53,11 @@ void DmZzzRenderScaleTraceStart(void) {
         Dl_info info; memset(&info, 0, sizeof info);
         const uintptr_t off = dladdr(setter.code, &info) && info.dli_fbase
                               ? (uintptr_t)setter.code - (uintptr_t)info.dli_fbase : 0;
-        DmLog("rstr: set_renderScale @%p (off=%#lx)", setter.code, (unsigned long)off);
         if (DobbyHook((void*)(uintptr_t)setter.code, (void*)HookSetRenderScale,
                       (void**)&orig_setRenderScale) == 0) {
-            DmLog("rstr: setter hook ok");
+            DmLog("rstr: set_renderScale 已 hook %p (镜像偏移 0x%lx)", setter.code, (unsigned long)off);
         } else {
-            DmLog("rstr: setter hook 失败");
+            DmLog("rstr: set_renderScale hook 失败");
         }
     }
 
