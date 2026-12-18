@@ -4,6 +4,5 @@
 void DmGcEntry(void) {
     DmLog("gc: 原神入口已启用");
     DmGcUiStart();
-    DmGcInputStart();
     DmGcRenderScaleStart();
 }
