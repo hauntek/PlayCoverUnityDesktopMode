@@ -16,16 +16,6 @@ void DmLogImpl(const char *fmt, ...) __attribute__((format(printf,1,2)));
 // 关键失败必须可见(只写 os_log, 不建日志文件)
 #define DmError(...) Il2CppLogError(__VA_ARGS__)
 
-// ---- 输入 ----
-bool DmInputInit(void);          // 安装 icall 挂钩
-void DmInputSetKey(int keyCode, bool down);
-void DmInputScroll(float x, float y);
-
-// ---- Unity 原生输入设备注入 ----
-extern "C" {
-bool DmMouseBridgeInit(void);
-}
-
 // ---- 原神(Genshin) ----
 void DmGcEntry(void);
 void DmGcUiStart(void);     // 原神 PC UI
@@ -37,9 +27,3 @@ void DmZzzEntry(void);
 void DmZzzUiStart(void);     // 绝区零 PC UI
 void DmZzzInputStart(void);   // 绝区零键鼠/滚轮输入
 void DmZzzRenderScaleTraceStart(void);   // renderScale 倍率改写(hook set_renderScale)
-
-// ---- UnityView swizzling / 窗口焦点 ----
-void DmInstallSwizzles(void);
-extern "C" void DmReleaseMouse(void);
-void DmInstallFocusObservers(void);
-
