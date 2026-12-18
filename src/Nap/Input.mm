@@ -198,7 +198,6 @@ static void CreateKeyboard(void) {
     DmLog("zzzin: 虚拟键盘就绪 %p", kb);
 }
 
-// 投递鼠标状态: FastMouse 布局 (InputState 之后依次是 position/delta/scroll/buttons/clickCount)
 // ---------------- legacy Input 回调 ----------------
 // 绝区零主体走 InputSystem, 但部分 UI(列表/地图缩放)读的是 legacy Input.
 
@@ -256,6 +255,7 @@ static bool MouseButtonUpValue(int32_t button) {
     return orig_getMouseButtonUp ? orig_getMouseButtonUp(button) : false;
 }
 
+// 投递鼠标状态: FastMouse 布局 (InputState 之后依次是 position/delta/scroll/buttons/clickCount)
 static void QueueMouse(void) {
     if (!gMouseDev || !gFrom.info || !gQueue.info) return;
     void *ev = NULL; int alloc = 2;
@@ -400,7 +400,6 @@ static void UpdateGameCursor(void);
 static void ReapplyKeys(void) {
     UpdateGameCursor();
     // 虚拟设备在游戏就绪后主动创建, 不等第一次按键.
-    // 必须先等输入栈真正就绪: AddDevice 内部会访问未初始化的静态管理器.
 
     EnsureMouse();
     EnsureKeyboard();
