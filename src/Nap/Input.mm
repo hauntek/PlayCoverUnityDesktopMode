@@ -84,6 +84,20 @@ static Il2CppMethod gProbeDevices;
 static int ProbeInputReady(void) {
     if (gInputReady) return 1;
 
+    static int domainUp;
+    if (!domainUp) {
+        Il2CppMethod mw = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "Screen", "get_width", 0, NULL);
+        if (!mw.info) return 0;
+
+        if (!gIl2CppApi.runtime_invoke && !gIl2CppApi.object_unbox) return 0;
+        void *exc = NULL;
+        void *box = gIl2CppApi.runtime_invoke(mw.info, NULL, NULL, &exc);
+        if (!box || exc) return 0;
+        const int w = *(int *)gIl2CppApi.object_unbox(box);
+        if (w <= 0) return 0;
+        domainUp = 1;
+    }
+
     if (!gClsIS) {
         gClsIS = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem", "InputSystem");
         if (!gClsIS) return 0;
@@ -108,7 +122,6 @@ static int ProbeInputReady(void) {
         return 0;
     }
     void *exc = NULL;
-    if (!gIl2CppApi.runtime_invoke) return 0;
     void *devices = gIl2CppApi.runtime_invoke(gProbeDevices.info, NULL, NULL, &exc);
     if (!devices || exc) return 0;
     gInputReady = 1;
