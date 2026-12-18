@@ -122,7 +122,6 @@ static int DmZzzApplyDesktopLayout(void) {
     return (a && b) ? 1 : 0;
 }
 
-// ===== PC UI 入口 =====
 static void DmZzzRetry(int attempt) {
     if (DmZzzApplyDesktopLayout()) return;
     if (attempt >= 30) { DmError("zzz: 补丁重试 %d 次后放弃", attempt);
