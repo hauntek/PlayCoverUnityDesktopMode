@@ -218,7 +218,10 @@ static int DmGcApplyDesktopLayout(void) {
 }
 
 static void DmGcRetry(int attempt) {
-    if (DmGcApplyDesktopLayout()) return;
+    if (DmGcApplyDesktopLayout()) {
+        DmGcInputStart();
+        return;
+    }
     if (attempt >= 30) { DmError("gc: 补丁重试 %d 次后放弃", attempt);
         return;
     }
