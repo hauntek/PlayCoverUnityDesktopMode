@@ -141,7 +141,6 @@ static void GcSetMouseScrollDelta(float x, float y) {
 static void SendKey(int code, bool down) {
     if (code < 0 || code >= 512) return;
     gHeld[code] = down ? 1 : 0;
-    if (!gState && !ResolveState()) return;
     WriteKeyState(code, down);
 }
 
