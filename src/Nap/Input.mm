@@ -75,32 +75,20 @@ static void *Invoke(Il2CppMethod *m, void *obj, void **args) {
 }
 
 static int ProbeInputReady(void) {
-    Il2CppMethod gProbeDevices;
-
+    if (gAdd3.info || gFrom.info || gQueue.info) return 1;
     void *gClsIS = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem", "InputSystem");
     if (!gClsIS) return 0;
     const char *s3[] = { "System.String", "System.String", "System.String" };
     Il2CppFindMethod(gClsIS, "AddDevice", 3, s3, &gAdd3);
     Il2CppFindMethod(gClsIS, "QueueEvent", 1, NULL, &gQueue);
-    Il2CppFindMethod(gClsIS, "get_devices", 0, NULL, &gProbeDevices);
 
     void *gClsSE = Il2CppClass("Unity.InputSystem.dll", "UnityEngine.InputSystem.LowLevel", "StateEvent");
     if (!gClsSE) return 0;
     Il2CppFindMethod(gClsSE, "From", 3, NULL, &gFrom);
 
-    DmLog("zzzin: Add3=%p From=%p Queue=%p", gAdd3.info, gFrom.info, gQueue.info);
     if (!gAdd3.info || !gFrom.info || !gQueue.info) return 0;
+    DmLog("zzzin: Add3=%p From=%p Queue=%p", gAdd3.info, gFrom.info, gQueue.info);
 
-    if (!gProbeDevices.info) {
-        DmLog("zzzin: InputSystem.devices 未解析");
-        return 0;
-    }
-    if (!gIl2CppApi.runtime_invoke) return 0;
-    void *exc = NULL;
-    void *devices = gIl2CppApi.runtime_invoke(gProbeDevices.info, NULL, NULL, &exc);
-    if (!devices || exc) return 0;
-
-    DmLog("zzzin: InputSystem 已就绪");
     return 1;
 }
 
