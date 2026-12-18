@@ -74,7 +74,7 @@ static const char *StrChars(void *s, char *buf, size_t n) {
 // 绝区零走 InputSystem: 键鼠状态通过 StateEvent 投递给虚拟 FastKeyboard / FastMouse.
 
 static void *Invoke(Il2CppMethod *m, void *obj, void **args) {
-    if (!m || !m->info) return NULL;
+    if (!m || !m->info || !gIl2CppApi.runtime_invoke) return NULL;
     void *exc = NULL;
     void *r = gIl2CppApi.runtime_invoke(m->info, obj, args, &exc);
     if (exc) { static int n; if (n++ < 3) DmLog("zzzin: invoke 异常"); }
