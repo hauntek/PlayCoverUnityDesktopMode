@@ -44,7 +44,7 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 
 | 功能 | 实现 |
 |---|---|
-| PC UI + 键位提示 | 重定向 `Miscs.GetApplicationPlatform` / `Application.get_platform` 到自己的实现，按调用者地址（LayoutManager.Init / InputManager.Init 的调用点）返回 `RuntimePlatform.WindowsPlayer`，其它调用者保持 iOS 行为 |
+| PC UI + 键位提示 | 重定向 `Miscs.GetApplicationPlatform` / `Application.get_platform` 到自己的实现，按调用者地址（LayoutManager.Init / InputManager.Init 的调用点）返回 `RuntimePlatform.WindowsPlayer` |
 | 高清模式 | hook `PostProcessLayer.UpdateInnerTarget`，按 `CameraTargets` 当前宽度判定档位，把渲染目标**重设**为「屏幕 × 档位比例」（极低/低/中/高 → 50% / 66.7% / 83.3% / 100%） |
 | 键盘 | NSEvent 本地监视器 → `kMacKeys` → `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图；`gHeld` 每 16ms 回写防掉键；文本输入期间放行给 AppKit |
 | 鼠标视角 | NSEvent delta × `Screen/view` 比例 → `Input.GetAxis("MouseAxis1/2")` |
