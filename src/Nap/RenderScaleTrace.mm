@@ -147,7 +147,7 @@ void DmResizeSceneTargets(void) {
         if (cw != ow || ch != oh) continue;      // 已放大
 
         int nw = ow * DM_RT_SCALE, nh = oh * DM_RT_SCALE;
-        ((void (*)(void*, const void*))release.code)(tex, release.info);
+        gIl2CppApi.runtime_invoke(release.info, tex, NULL, &exc);
         gIl2CppApi.runtime_invoke(setW.info, tex, (void*[]){ &nw }, &exc);
         gIl2CppApi.runtime_invoke(setH.info, tex, (void*[]){ &nh }, &exc);
 
