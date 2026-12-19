@@ -44,7 +44,7 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 
 | 功能 | 实现 |
 |---|---|
-| PC UI + 键位提示 | 在 `InitLayoutVersion` / `InitInputDeviceType` 两个调用点把 `bl` 改成 `MOV X0,#2`（`RuntimePlatform.WindowsPlayer`），getter 函数体不动 |
+| PC UI + 键位提示 | 重定向 `Miscs.GetApplicationPlatform` / `Application.get_platform` 到自己的实现，按调用者地址（LayoutManager.Init / InputManager.Init 的调用点）返回 `RuntimePlatform.WindowsPlayer`，其它调用者保持 iOS 行为 |
 | 高清模式 | hook `PostProcessLayer.UpdateInnerTarget`，按 `CameraTargets` 当前宽度判定档位，把渲染目标**重设**为「屏幕 × 档位比例」（极低/低/中/高 → 50% / 66.7% / 83.3% / 100%） |
 | 键盘 | NSEvent 本地监视器 → `kMacKeys` → `UnityInputState` 的 `+0x68/+0x88/+0xa8` 位图；`gHeld` 每 16ms 回写防掉键；文本输入期间放行给 AppKit |
 | 鼠标视角 | NSEvent delta × `Screen/view` 比例 → `Input.GetAxis("MouseAxis1/2")` |
@@ -68,13 +68,13 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 |---|---|
 | PC UI | 交换 `LayoutPlatformSettingContext.IsShowOnUIInner` 的两条布局分支目标（按体内第 4 / 第 6 条 `tbnz` 定位） |
 | 渲染分辨率 | hook `UniversalRenderPipelineAsset.set_renderScale`，把游戏传入的倍率 ×2（低/中/高 → 2560×1440 / 3200×1800 / 3840×2160） |
-| 渲染目标放大 | 每 0.25 秒扫描所有相机的 `RTUnit*` 渲染目标，按名字里的 `_<宽>x<高>_` ×2 重建 |
+| 渲染目标放大 | 每 0.35 秒扫描所有相机的 `RTUnit*` 渲染目标，按名字里的 `_<宽>x<高>_` ×2 重建 |
 | 键盘绑定 | UnityFramework 文件特征码命中后把 `b.ne` 改成 `b` |
 | 键盘 | NSEvent 本地监视器 → `kMacKeys` → InputSystem 虚拟键盘位图 + legacy `gHeld` |
 | 鼠标视角 | NSEvent delta × `Screen/view` → `StateEvent +0x20` → InputSystem `Mouse.current.delta` |
 | 滚轮 | NSEvent `scrollWheel` → InputSystem scroll + `Input.mouseScrollDelta` |
 | 指针锁定 | `Cursor.visible/lockState` → `Il2CppPointerSync` → `CGAssociate(0/1)` |
-| 其它 | 5 个 legacy Input icall 槽位 hook（`GetAxis/GetAxisRaw/...`）、虚拟 `FastMouse` / `FastKeyboard`、16ms 定时泵、失焦释放、回焦恢复；指针锁定时按键吞掉不生成触摸，未锁定放行给系统 |
+| 其它 | 8 个 legacy Input icall 槽位 hook（`GetAxis/GetAxisRaw/...`）、虚拟 `FastMouse` / `FastKeyboard`、16ms 定时泵、失焦释放、回焦恢复；指针锁定时按键吞掉不生成触摸，未锁定放行给系统 |
 
 详细实现见 [src/Nap/README.md](src/Nap/README.md)。
 
@@ -133,8 +133,9 @@ UnityDesktopModeSkeleton/
 UnityDesktopModeSkeleton/libUnityDesktopModeSkeleton.dylib
 ```
 
-Dobby 只在“方法没有 icall 槽位”时使用（原神这类静态链接引擎）。绝区零有槽位，
-仍然走 icall 槽位替换，不触碰代码页。
+Dobby 只在“方法没有 icall 槽位”时使用：原神的引擎静态链接进主程序（Input/Cursor 等
+legacy 方法都没有槽位），绝区零的 legacy Input 有槽位走 icall 替换，但
+`UniversalRenderPipelineAsset.set_renderScale` 是有函数体的托管方法（没有槽位），也用 Dobby。
 
 ## src/Core 做了什么
 
