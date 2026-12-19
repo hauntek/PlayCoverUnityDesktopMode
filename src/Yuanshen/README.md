@@ -13,8 +13,8 @@
 
 | 文件 | 作用 |
 |---|---|
-| [runtime.mm](runtime.mm) | 原神入口，只做分派：`DmGcUiStart()` + `DmGcInputStart()` + `DmGcRenderScaleStart()` |
-| [UI.mm](UI.mm) | PC UI：改 `InitLayoutVersion` / `InitInputDeviceType` 里的两处平台判定调用点 |
+| [runtime.mm](runtime.mm) | 原神入口，只做分派：`DmGcUiStart()` + `DmGcRenderScaleStart()`（`DmGcInputStart()` 由 UI.mm 补丁成功后调用） |
+| [UI.mm](UI.mm) | PC UI：重定向 `Miscs.GetApplicationPlatform` / `Application.get_platform`，按调用者地址返回 WindowsPlayer |
 | [Input.mm](Input.mm) | 键鼠：NSEvent 本地监视器、`UnityInputState` 写入、鼠标视角、滚轮、光标状态 |
 | [RenderScaleTrace.mm](RenderScaleTrace.mm) | 渲染精度：hook `PostProcessLayer.UpdateInnerTarget`，改写渲染目标尺寸 |
 | `../runtime.h` | 共享声明（`DmGcEntry` / `DmGcUiStart` / `DmGcInputStart` / `DmGcRenderScaleStart`） |
@@ -26,8 +26,7 @@
 src/runtime.mm  (共享 DmBoot)
   └─ bundle id == com.miHoYo.Yuanshen
        └─ DmGcEntry()                 // Yuanshen/runtime.mm
-            ├─ DmGcUiStart()          // Yuanshen/UI.mm
-            ├─ DmGcInputStart()       // Yuanshen/Input.mm
+            ├─ DmGcUiStart()          // Yuanshen/UI.mm  (补丁成功后调 DmGcInputStart)
             └─ DmGcRenderScaleStart() // Yuanshen/RenderScaleTrace.mm
 ```
 
@@ -44,32 +43,32 @@ MoleMole.Miscs.GetApplicationPlatform        (Assembly-CSharp.dll)
 UnityEngine.Application.get_platform         (UnityEngine.CoreModule.dll)
 ```
 
-[UI.mm](UI.mm) 的做法与 UnideskInput 的 `genshin_game.cpp` 一致：**改调用点，不改 getter 函数体**。
+[UI.mm](UI.mm) 的做法：**把两个 getter 重定向到自己的实现，再按调用者地址判断**（不扫字节特征找调用点）。
 
-1. 在主程序可执行文件里按字节特征找两处调用点：
-   - 第 1 条特征命中 `InitLayoutVersion()` 里对 `Miscs.GetApplicationPlatform` 的 `bl` 之前；
-   - 第 2 条特征命中 `InitInputDeviceType()` 里对 `Application.get_platform` 的 `bl` 之前；
-2. 用 `Il2CppResolve` 按名字解析出两个 getter 的真实地址（`Il2CppFollowBranches` 跟跳转桩），
-   校验命中位置前 4 字节确实是一条 `bl` 且目标就是该 getter；
-3. 把这条 `bl` 改成：
+1. 用 `Il2CppResolve` 按名字解析出两个 getter 的真实函数体（`Il2CppFollowBranches` 跟跳转桩）；
+2. 把 getter 函数体头部 3 条指令改写成 `ADRP x8 / ADD x8 / BR x8`，跳到自己写的实现
+   （`GcGetApplicationPlatform` / `GcGetPlatform`）；
+3. 自己的实现用 `__builtin_return_address(0)` 看调用者：是 `LayoutManager.Init` /
+   `InputManager.Init` 的内联调用点（按调用点前 10 条指令里的 4 条 CMP 特征识别）
+   → 返回 `WindowsPlayer(2)`；其它调用者 → 返回 `IPhonePlayer(8)`（保持 iOS 行为）。
 
-```asm
-mov x0, #2      ; 0xD2800040  RuntimePlatform.WindowsPlayer
-```
+`Application.get_platform` 只有 2 条指令（`mov w0,#8; ret`），写不下 3 条重定向，
+所以借用 `Application.get_isMobilePlatform`（它本来就 `return true`）：把它前 8 字节改成
+`return true`，后面的 8 字节放跳板，`get_platform` 首条改成 `B` 跳过去（UnideskInput 同款）。
 
 这样：
 
-- UI 布局选择器看到 WindowsPlayer，走 PC 布局；
+- UI 布局选择器（LayoutManager.Init / InputManager.Init 的调用点）看到 WindowsPlayer，走 PC 布局；
 - 控制设备/键位提示按 PC 走，而不是触摸；
-- 只改这一处调用，这两个 getter 的其它调用者不受影响，函数体本身不动。
+- 这两个 getter 的其它调用者仍拿到 IPhonePlayer，行为不变。
 
-原神没有 `UnityFramework`，字节序列在主程序自己的可执行文件里搜（`_NSGetExecutablePath`），
-写入走 `Il2CppPagePatch` 整页 remap。失败每 2 秒重试，最多 30 次。日志：
+原神没有 `UnityFramework`，写入走 `Il2CppPagePatch` 整页 remap。失败每 2 秒重试，最多 30 次。日志：
 
 ```text
-gc: Image __TEXT ... fileOff=0
-gc: base=... 字节序列 layout=... device=...
-gc: 平台判定改写 layout=1 device=1
+gcui: Image __TEXT ... fileOff=0
+gcui: GetApplicationPlatform=... (off=...) patched=1
+gcui: get_platform=... (off=...) patched=1
+gcui: 平台判定改写 layout=1 device=1
 ```
 
 ## 3. 键盘是怎么工作的
@@ -150,10 +149,9 @@ NSEvent deltaX / deltaY
      gScaleY = Screen.height / view.height
   -> gDx =  dx * gScaleX
      gDy = -dy * gScaleY
-  -> gDeadline = now + 50ms
 ```
 
-`Screen.width/height` 来自 `UnityEngine.Screen`（拿不到时退回 `UIScreen` 的 bounds × scale），
+`Screen.width/height` 来自 `UnityEngine.Screen`（`ResolveScreenSize` 拿不到时退回 `UIScreen` 的 bounds × `nativeScale`），
 `view.width/height` 来自当前 `UIWindowScene` 的 key window 的
 `rootViewController.view.bounds`。这与绝区零的 `sx = Screen.width / view.width` 算法一致；
 在这台 2x 环境里就是 `2.000/2.000`。
@@ -173,11 +171,13 @@ UnityEngine.Input.GetAxisRaw
 
 | 轴名 | 返回 |
 |---|---|
-| `MouseAxis1` / `Mouse X` | `gDx`（50ms 内有效） |
-| `MouseAxis2` / `Mouse Y` | `gDy`（50ms 内有效） |
+| `MouseAxis1` / `Mouse X` | `gDx`（每帧取一次，见下） |
+| `MouseAxis2` / `Mouse Y` | `gDy`（每帧取一次，见下） |
 | `MouseAxis3` / `Mouse ScrollWheel` | `gScrollY`，读完清零 |
-| 其它轴 | `0` |
+| 其它轴 | 转发回原实现（`orig_getAxis` / `orig_getAxisRaw`） |
 
+`GcTakeMouseAxis()` 用 `Time.get_frameCount` 判帧：同一帧内第一次读走 `gDx/gDy` 并把它们
+清零（之后同帧再读返回 0），避免一帧被读多次导致镜头转两遍；换帧后重新取累积值。
 游戏/Rewired 每帧读这些轴，就得到“这一帧鼠标移动了多少”，从而转动镜头。
 
 ### 4.3 锁定与释放
@@ -294,7 +294,8 @@ scrollingDeltaX/Y
 | `Rewired.Data.ConfigVars.GetPlatformVar_*` | 5 个平台开关改成 `false`，允许原生键鼠 |
 
 输入侧一共 4 个 legacy Input hook（`GetAxis`/`GetAxisRaw`/`INTERNAL_get_mousePosition`/`get_mousePresent`），
-日志里的 `hooks=4` 指的就是这几个。
+日志里的 `hooks=4` 指的就是这几个。原神引擎静态链接进主程序，这些方法没有 icall 槽位，
+全部用 Dobby 生成的 trampoline 接管（`RealCode` 跟跳转桩后 `DobbyHook`）。
 
 ## 8. 启动日志与排查
 
@@ -304,16 +305,19 @@ scrollingDeltaX/Y
 
 ```text
 gc: 原神入口已启用
-gc: PC UI 初始化
-gc: Image __TEXT ... fileOff=0
-gc: base=... 字节序列 layout=... device=...
-gc: 平台判定改写 layout=1 device=1
-gcin: 原神输入初始化
+gcui: PC UI 初始化
+gcui: Image __TEXT ... fileOff=0
+gcui: GetApplicationPlatform=... (off=...) patched=1
+gcui: get_platform=... (off=...) patched=1
+gcui: 平台判定改写 layout=1 device=1
+gcui: found LayoutManager.Init callsite ... (off=...)
+gcui: found InputManager.Init callsite ... (off=...)
+gcin: PC Input 初始化
 gcin: UnityInputState=0x...
-gcin: hook GetAxis @+0x...
-gcin: hook GetAxisRaw @+0x...
-gcin: hook INTERNAL_get_mousePosition @+0x...
-gcin: hook get_mousePresent @+0x...
+gcin: hook GetAxis                dobby code=0x... orig=0x...
+gcin: hook GetAxisRaw             dobby code=0x... orig=0x...
+gcin: hook INTERNAL_get_mousePosition dobby code=0x... orig=0x...
+gcin: hook get_mousePresent       dobby code=0x... orig=0x...
 gcin: screen=...
 cursor: hook set_visible    dobby code=0x... orig=0x...
 cursor: hook get_visible    dobby code=0x... orig=0x...
@@ -335,18 +339,18 @@ scale: 屏幕 3840x2160, 档位映射 极低50.0% 低66.7% 中83.3% 高100.0%
 | `gcin: Rewired ConfigVars 未就绪 (n)` | 5 个平台开关没找全 |
 | `gcin: hook ... 失败` | 方法入口不是可写的代码页，或跳转桩形状变了 |
 | `gcin: Cursor 状态层安装失败` | 核心两路降级都没成功，指针层不会工作 |
-| `gc: 未找到 InitLayoutVersion 字节序列` | 主程序特征码变了，PC 布局补丁没打上 |
-| `gc: ... bl 校验失败` | 调用点定位到了但 `bl` 目标不是预期的 getter |
+| `gcui: 未解析到 Miscs.GetApplicationPlatform` | il2cpp 元数据还没好，2 秒后重试 |
+| `gcui: 未解析到 Application.get_platform` | 同上 |
+| `gcui: trampoline 写入失败` / `gcui: get_platform B 写入失败` | `get_platform` 是 2 指令短函数，借用 `get_isMobilePlatform` 放跳板时写入失败 |
 
 ## 9. 已知边界
 
 - 方法按名字解析（`Miscs.GetApplicationPlatform`、`Input.GetAxis` 等），混淆类名不参与定位；
-- PC UI 依赖主程序文件里的两条字节特征，游戏更新后特征可能失效，需要重新取特征；
+- PC UI 靠方法名解析 + 调用点特征（4-cmp）识别 LayoutManager.Init / InputManager.Init 的调用者，换版本若调用点内联形状变了需要重新取特征；
 - `UnityInputState` 的 `+0x68/+0x88/+0xa8` 是引擎 ABI，不是游戏偏移；
-- `GetAxis/GetAxisRaw` 对未知轴返回 0（参考实现行为）；如果以后发现某个非鼠标 legacy 轴失效，
-  需要给未知轴加 trampoline 调原函数；
+- `GetAxis/GetAxisRaw` 对未命中轴转发回原实现（`orig_getAxis` / `orig_getAxisRaw`）；
 - `Rewired ConfigVars` 目前只要至少 2 个补丁成功就会继续安装，日志里的 `rewired=n` 可确认实际数量；
-- 鼠标 delta 的 50ms 有效期用于避免松开鼠标后旧 delta 持续转镜头；
+- 鼠标 delta 按引擎帧号（`Time.get_frameCount`）每帧取一次，避免同帧重复读数与旧 delta 残留；
 - **输入框打字**：文本输入期间由 `Il2CppTextInputFocused()` 门控把 `keyDown`/`keyUp` 原样放行给
   AppKit；该门控依赖 `UITextField`/`UITextView` 的 begin/end editing 通知（`Il2CppTextInputObserve()`），
   如果某个输入框不经过这两类原生控件，门控不会触发，字符仍会按快捷键路径被吞掉。
