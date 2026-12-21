@@ -19,6 +19,9 @@
 #include <string.h>
 #include <dlfcn.h>
 #include "dobby.h"
+#include <atomic>
+#include <limits.h>
+#include <pthread.h>
 
 #define DM_RS_MULT 2.0f
 #define DM_RT_SCALE 2
@@ -27,134 +30,98 @@
 typedef void (*FnSetRenderScale)(void* self, float scale);
 static FnSetRenderScale orig_setRenderScale;
 
-// 方法解析只做一次: Camera 类有 270 个方法, 每 0.35s 重新 Il2CppResolve 十次等于
-// 每秒上万次方法名比较. 结果缓存在这里, 失败也记下不再重试.
-typedef struct {
-    Il2CppMethod allCams, getTarget, getName, getW, getH;
-    Il2CppMethod setW, setH, release, create, created;
-    int state;      // 0 未解析, 1 成功, -1 失败
-} DmRtApis;
-static DmRtApis sDmRt;
+// 在托管 Create 入口检查 RTUnit，保留实例和 MethodInfo 参数。
+using FnRtCreate = bool (*)(void*, const void*);
+static std::atomic<FnRtCreate> orig_rtCreate{nullptr};
+static struct {
+    void* klass;
+    Il2CppMethod getName, getW, getH, setW, setH, created;
+} sDmRt;
 
-static int DmRtResolve(void) {
-    if (sDmRt.state) return sDmRt.state > 0;
+static bool DmRtSize(const uint16_t* s, int len, int& w, int& h) {
+    if (!s || len < 40 || len > 128) return false;
+    for (int k = 0; k < 6; ++k) if (s[k] != "RTUnit"[k]) return false;
+
+    // 名字里的 _<宽>x<高>_ 是原始尺寸，解析时也要给倍率留出空间。
+    auto number = [&](int& i) {
+        int n = 0;
+        while (i < len && s[i] >= '0' && s[i] <= '9') {
+            int digit = s[i++] - '0';
+            if (n > (INT_MAX / DM_RT_SCALE - digit) / 10) return 0;
+            n = n * 10 + digit;
+        }
+        return n;
+    };
+    for (int k = 6; k < len; ++k) {
+        if (s[k] != '_') continue;
+        int i = k + 1;
+        w = number(i);
+        if (!w || i >= len || s[i++] != 'x') continue;
+        h = number(i);
+        if (h && i < len && s[i] == '_') return true;
+    }
+    return false;
+}
+
+static bool DmRtMatches(void* tex, int w, int h) {
+    return Il2CppInvokeInt(&sDmRt.getW, tex) == w && Il2CppInvokeInt(&sDmRt.getH, tex) == h;
+}
+
+static bool DmRtSetSize(void* tex, int w, int h) {
+    void *ew = NULL, *eh = NULL;
+    gIl2CppApi.runtime_invoke(sDmRt.setW.info, tex, (void*[]){ &w }, &ew);
+    gIl2CppApi.runtime_invoke(sDmRt.setH.info, tex, (void*[]){ &h }, &eh);
+    return !ew && !eh && DmRtMatches(tex, w, h);
+}
+
+static bool HookRtCreate(void* tex, const void* method) {
+    // Dobby 写入跳板后才返回原函数，其他线程可能先进入这里。
+    FnRtCreate create = orig_rtCreate.load(std::memory_order_acquire);
+    if (!create) {
+        orig_rtCreate.wait(nullptr);
+        create = orig_rtCreate.load(std::memory_order_acquire);
+    }
+    static bool busy; // 仅主线程读写
+    if (!tex || !pthread_main_np() || busy || gIl2CppApi.object_get_class(tex) != sDmRt.klass)
+        return create(tex, method);
+
+    busy = true;
+    struct Reset { bool& flag; ~Reset() { flag = false; } } reset{busy};
+    void* exc = NULL;
+    void* name = gIl2CppApi.runtime_invoke(sDmRt.getName.info, tex, NULL, &exc);
+    int w, h;
+    if (exc || !name || !DmRtSize(gIl2CppApi.string_chars(name), gIl2CppApi.string_length(name), w, h) ||
+        Il2CppInvokeBool(&sDmRt.created, tex, true) || !DmRtMatches(tex, w, h))
+        return create(tex, method);
+
+    if (DmRtSetSize(tex, w * DM_RT_SCALE, h * DM_RT_SCALE) && create(tex, method)) return true;
+    // 改尺寸或创建失败时，仅在仍未分配的情况下恢复原尺寸并重试一次。
+    if (Il2CppInvokeBool(&sDmRt.created, tex, true) || !DmRtSetSize(tex, w, h)) return false;
+    return create(tex, method);
+}
+
+static void DmInstallRtCreate(void) {
+    extern Il2CppImage gIl2CppFw;
     const char* dll = "UnityEngine.CoreModule.dll";
-    sDmRt.allCams   = Il2CppResolve(dll, "UnityEngine", "Camera", "get_allCameras", 0, NULL);
-    sDmRt.getTarget = Il2CppResolve(dll, "UnityEngine", "Camera", "get_targetTexture", 0, NULL);
+    if (!gIl2CppApi.object_get_class || !gIl2CppApi.object_unbox ||
+        !gIl2CppApi.string_chars || !gIl2CppApi.string_length || !gIl2CppApi.runtime_invoke) return;
+    sDmRt.klass = Il2CppClass(dll, "UnityEngine", "RenderTexture");
     sDmRt.getName   = Il2CppResolve(dll, "UnityEngine", "Object", "get_name", 0, NULL);
     sDmRt.getW      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "get_width", 0, NULL);
     sDmRt.getH      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "get_height", 0, NULL);
     sDmRt.setW      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "set_width", 1, NULL);
     sDmRt.setH      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "set_height", 1, NULL);
-    sDmRt.release   = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "Release", 0, NULL);
-    sDmRt.create    = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "Create", 0, NULL);
     sDmRt.created   = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "IsCreated", 0, NULL);
-    const int ok = sDmRt.allCams.code && sDmRt.getTarget.code && sDmRt.getName.code &&
-                   sDmRt.getW.code && sDmRt.getH.code && sDmRt.setW.code && sDmRt.setH.code &&
-                   sDmRt.release.code && sDmRt.create.code && sDmRt.created.code;
-    sDmRt.state = ok ? 1 : -1;
-    if (!ok) DmLog("rt: 方法解析失败");
-    return ok;
-}
+    Il2CppMethod create = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "Create", 0, NULL);
+    if (!sDmRt.klass || !sDmRt.getName.info || !sDmRt.getW.info || !sDmRt.getH.info ||
+        !sDmRt.setW.info || !sDmRt.setH.info || !sDmRt.created.info ||
+        !create.code || !Il2CppInText(&gIl2CppFw, (uintptr_t)create.code, 16)) return;
 
-// 渲染目标放大
-//   游戏里不少界面(ESC 角色界面 / 主界面背景 3D / 其它)走的是自己的 RenderTexture,
-//   尺寸写死在名字里(RTUnit<N>,<Xxx>_<W>x<H>_ARGB32), 不经过 set_renderScale,
-//   所以切低/中/高 时这些界面一直是原尺寸, 看着糊.
-//   这里每 0.35 秒扫一遍所有相机的 targetTexture, 名字是 RTUnit 开头的就按
-//   DM_RT_SCALE 放大重建.
-void DmResizeSceneTargets(void) {
-    if (!DmRtResolve()) return;
-    const Il2CppMethod& allCams   = sDmRt.allCams;
-    const Il2CppMethod& getTarget = sDmRt.getTarget;
-    const Il2CppMethod& getName   = sDmRt.getName;
-    const Il2CppMethod& getW      = sDmRt.getW;
-    const Il2CppMethod& getH      = sDmRt.getH;
-    const Il2CppMethod& setW      = sDmRt.setW;
-    const Il2CppMethod& setH      = sDmRt.setH;
-    const Il2CppMethod& release   = sDmRt.release;
-    const Il2CppMethod& create    = sDmRt.create;
-    const Il2CppMethod& created   = sDmRt.created;
-
-    // il2cpp 的数组 / 字符串内存布局
-    typedef struct { const void* klass; const void* monitor; const void* bounds; uintptr_t length; void* items[]; } Arr;
-    typedef struct { const void* klass; const void* monitor; int32_t length; uint16_t chars[]; } Str;
-
-    void* exc = NULL;
-    Arr* cams = (Arr*)gIl2CppApi.runtime_invoke(allCams.info, NULL, NULL, &exc);
-    if (!cams || cams->bounds || cams->length > 64) return;
-
-    for (uintptr_t i = 0; i < cams->length; i++) {
-        void* cam = cams->items[i];
-        exc = NULL;
-        void* tex = gIl2CppApi.runtime_invoke(getTarget.info, cam, NULL, &exc);
-        if (!tex || exc) continue;
-        if (!Il2CppInvokeBool(&created, tex)) continue;
-
-        Str* name = (Str*)gIl2CppApi.runtime_invoke(getName.info, tex, NULL, &exc);
-        if (!name || name->length < 40 || name->length > 128) continue;
-
-        // 把 RT 名字转成 ASCII, 供日志使用 (UTF-16 -> char)
-        char rtName[129];
-        {
-            const int32_t n2 = name->length > 128 ? 128 : name->length;
-            int o = 0;
-            for (int32_t k = 0; k < n2; k++) {
-                const uint16_t c = name->chars[k];
-                rtName[o++] = (c >= 0x20 && c < 0x7F) ? (char)c : '?';
-            }
-            rtName[o] = 0;
-        }
-        // 相机名, 用来区分是哪个相机的渲染目标
-        char camName[65] = "?";
-        {
-            Str* cn = (Str*)gIl2CppApi.runtime_invoke(getName.info, cam, NULL, &exc);
-            if (cn && cn->length > 0 && cn->length < 64) {
-                int o = 0;
-                for (int32_t k = 0; k < cn->length; k++) {
-                    const uint16_t c = cn->chars[k];
-                    camName[o++] = (c >= 0x20 && c < 0x7F) ? (char)c : '?';
-                }
-                camName[o] = 0;
-            }
-        }
-
-        // 只认 RTUnit 开头的渲染目标
-        const int32_t len = name->length;
-        static const char kUnit[] = "RTUnit";
-        if (len < 12) continue;
-        bool isUnit = true;
-        for (int k = 0; k < 6; k++) if (name->chars[k] != (uint16_t)kUnit[k]) { isUnit = false; break; }
-        if (!isUnit) continue;
-
-        // 从名字里取 _<宽>x<高>_
-        int ow = 0, oh = 0;
-        for (int32_t i = 0; i + 3 < len; i++) {
-            if (name->chars[i] != '_') continue;
-            int32_t j = i + 1, a = 0, b = 0;
-            while (j < len && name->chars[j] >= '0' && name->chars[j] <= '9') a = a * 10 + (name->chars[j++] - '0');
-            if (j == i + 1 || j >= len || name->chars[j] != 'x') continue;
-            j++;
-            while (j < len && name->chars[j] >= '0' && name->chars[j] <= '9') b = b * 10 + (name->chars[j++] - '0');
-            if (b == 0 || j >= len || name->chars[j] != '_') continue;
-            ow = a; oh = b;
-            break;
-        }
-        if (ow == 0 || oh == 0) continue;
-
-        const int cw = Il2CppInvokeInt(&getW, tex);
-        const int ch = Il2CppInvokeInt(&getH, tex);
-        if (cw != ow || ch != oh) continue;      // 已放大
-
-        int nw = ow * DM_RT_SCALE, nh = oh * DM_RT_SCALE;
-        gIl2CppApi.runtime_invoke(release.info, tex, NULL, &exc);
-        gIl2CppApi.runtime_invoke(setW.info, tex, (void*[]){ &nw }, &exc);
-        gIl2CppApi.runtime_invoke(setH.info, tex, (void*[]){ &nh }, &exc);
-
-        bool ok = Il2CppInvokeBool(&create, tex);
-        if (ok && Il2CppInvokeInt(&getW, tex) != nw) ok = false;
-        DmLog("rt: [%s] %s  %dx%d -> %dx%d%s", camName, rtName, ow, oh, nw, nh,
-              ok ? "" : " (失败,已回滚)");
+    void* original = NULL;
+    if (DobbyHook(create.code, (void*)HookRtCreate, &original) == 0) {
+        orig_rtCreate.store((FnRtCreate)original, std::memory_order_release);
+        orig_rtCreate.notify_all();
+        DmLog("rt: 角色场景渲染目标放大已启动 (x%d)", DM_RT_SCALE);
     }
 }
 
@@ -191,9 +158,6 @@ void DmZzzRenderScaleTraceStart(void) {
     }
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        DmLog("rt: 角色场景渲染目标放大已启动 (x%d)", DM_RT_SCALE);
-        [NSTimer scheduledTimerWithTimeInterval:0.35 repeats:YES block:^(__unused NSTimer* t) {
-            DmResizeSceneTargets();
-        }];
+        DmInstallRtCreate();
     });
 }

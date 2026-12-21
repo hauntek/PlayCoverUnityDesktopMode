@@ -68,7 +68,7 @@ PlayCover 4.0.0 以下版本没有这个入口，不能使用本 dylib。
 |---|---|
 | PC UI | 交换 `LayoutPlatformSettingContext.IsShowOnUIInner` 的两条布局分支目标（按体内第 4 / 第 6 条 `tbnz` 定位） |
 | 渲染分辨率 | hook `UniversalRenderPipelineAsset.set_renderScale`，把游戏传入的倍率 ×2（低/中/高 → 2560×1440 / 3200×1800 / 3840×2160） |
-| 渲染目标放大 | 每 0.35 秒扫描所有相机的 `RTUnit*` 渲染目标，按名字里的 `_<宽>x<高>_` ×2 重建 |
+| 渲染目标放大 | 在 `RenderTexture.Create` 分配前，按 `RTUnit*` 名字里的 `_<宽>x<高>_` 将宽高 ×2 |
 | 键盘绑定 | UnityFramework 文件特征码命中后把 `b.ne` 改成 `b` |
 | 键盘 | NSEvent 本地监视器 → `kMacKeys` → InputSystem 虚拟键盘位图 + legacy `gHeld` |
 | 鼠标视角 | NSEvent delta × `Screen/view` → `StateEvent +0x20` → InputSystem `Mouse.current.delta` |

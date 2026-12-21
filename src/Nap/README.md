@@ -305,11 +305,9 @@ Input: GetAxis / GetAxisRaw
    3840×2160 屏幕下低/中/高各档渲染分辨率被放大一倍。
 2. **`RTUnit*` 渲染目标放大**：有些界面（ESC 角色界面、主界面背景 3D 等）用自己的
    `RenderTexture`，名字里写死尺寸（`RTUnit<N>,*_<宽>x<高>_ARGB32`），不经过
-   `set_renderScale`。`DmResizeSceneTargets()` 每 0.35 秒扫一遍所有相机的
-   `targetTexture`，名字以 `RTUnit` 开头、且宽高仍等于名字里的原始值，就
-   `Release → set_width/set_height ×2 → Create` 重建（重建后宽高与目标不符时日志会标 `(失败,已回滚)`）。
-
-启动时延后 10 秒才启用 0.35s 扫描，避免干扰游戏自己的初始化。
+   `set_renderScale`。启动 10 秒后挂接 `RenderTexture.Create`。主线程显式创建时，
+   仅当纹理尚未分配且宽高与名字里的原始尺寸一致，才在创建前放大 ×2。
+   隐式创建或创建后才命名的纹理可能不会命中。
 
 ## 8. 启动日志与排查
 
