@@ -56,7 +56,8 @@ struct HookSlot {
 // 任何 PC-rel 指令都展开成不依赖 PC 位置的绝对操作, 所以 trampoline 放哪都行.
 //
 // 输出为变长序列, 返回实际写入的字节数 (失败返回 0):
-//   B / BL        : ldr x16, #8 ; br/blr x16 ; .quad target           (16B)
+//   B             : ldr x16, #8 ; br x16 ; .quad target               (16B)
+//   BL            : ldr x16, #12 ; blr x16 ; b #+12 ; .quad target    (20B)
 //   B.cond        : 条件反转跳过 ; ldr x16, #8 ; br x16 ; .quad target  (20B)
 //   CBZ/CBNZ      : 反转条件跳过 ; ldr x16, #8 ; br x16 ; .quad target  (20B)
 //   TBZ/TBNZ      : 反转条件跳过 ; ldr x16, #8 ; br x16 ; .quad target  (20B)
@@ -82,13 +83,25 @@ static size_t RelocateArm64(unsigned char *dst, const unsigned char *src,
         *(uint32_t *)(dst + out + 12) = w3;
         out += 16;
     };
-    // 绝对跳转: ldr x16, #8 ; br x16 ; .quad target
+    // 绝对跳转: ldr x16, #8 ; br x16 ; .quad target                    (16B)
+    // with_lr (原指令是 BL) 必须保留返回地址, 展开成 20 字节:
+    //   blr 会把 x30 指向紧随其后的字, 若那里是 .quad 数据, callee 一 ret
+    // 就把数据当指令执行 -> 崩溃. 因此在数据字前放一条 b 跳到序列之后,
+    // 让 ret 落到下一条被重定位的指令:
+    //   ldr x16, #12 ; blr x16 ; b #+12 ; .quad target
     auto emit_abs_branch = [&](uint64_t target, bool with_lr) {
-        *(uint32_t *)(dst + out)     = 0x58000050u;   // ldr x16, #8
-        *(uint32_t *)(dst + out + 4) = with_lr ? 0xD63F0200u   // blr x16
-                                                : 0xD61F0200u;  // br x16
-        *(uint64_t *)(dst + out + 8) = target;
-        out += 16;
+        if (with_lr) {
+            *(uint32_t *)(dst + out)      = 0x58000070u;    // ldr x16, #12
+            *(uint32_t *)(dst + out + 4)  = 0xD63F0200u;    // blr x16  (x30 -> out+8)
+            *(uint32_t *)(dst + out + 8)  = 0x14000003u;    // b #+12   (ret 落点 -> out+20)
+            *(uint64_t *)(dst + out + 12) = target;
+            out += 20;
+        } else {
+            *(uint32_t *)(dst + out)     = 0x58000050u;     // ldr x16, #8
+            *(uint32_t *)(dst + out + 4) = 0xD61F0200u;     // br x16
+            *(uint64_t *)(dst + out + 8) = target;
+            out += 16;
+        }
     };
 
     for (size_t i = 0; i + 4 <= len; i += 4) {
@@ -110,7 +123,7 @@ static size_t RelocateArm64(unsigned char *dst, const unsigned char *src,
             if (off & 0x40000) off -= 0x80000;
             const uint64_t target = insn_src + (intptr_t)off * 4;
             const uint32_t cond = insn & 0xFu;
-            // 条件反转, 跳过后面的绝对跳转 (跳过 12 字节 = 3 条指令)
+            // 条件反转, 跳过后面的绝对跳转 (跳过 20 字节 = 5 条指令)
             uint32_t inv = (cond ^ 1u) | 0x54000000u;
             inv |= (uint32_t)((20 >> 2) << 5);   // imm19 = 5 (跳过 4+16 字节)
             *(uint32_t *)(dst + out) = inv;
@@ -126,7 +139,7 @@ static size_t RelocateArm64(unsigned char *dst, const unsigned char *src,
             const uint32_t rt = insn & 0x1F;
             const bool is64 = (insn >> 31) & 1;
             const bool is_nz = (insn >> 24) & 1;   // CBNZ
-            // 反转: CBZ -> CBNZ, CBNZ -> CBZ; 跳过 12 字节
+            // 反转: CBZ -> CBNZ, CBNZ -> CBZ; 跳过 20 字节
             uint32_t inv = (uint32_t)(is64 ? 0xB4000000u : 0x34000000u);
             inv |= (uint32_t)(is_nz ? 0x00u : 0x01000000u);   // toggle op bit 24 (CBZ<->CBNZ)
             inv |= rt | (uint32_t)((20 >> 2) << 5);   // 跳过 4+16 字节
@@ -137,8 +150,10 @@ static size_t RelocateArm64(unsigned char *dst, const unsigned char *src,
         }
         // ---- TBZ / TBNZ ----
         if ((insn & 0x7E000000u) == 0x36000000u) {
-            int32_t off = (int32_t)((insn >> 5) & 0x7FFFF);
-            if (off & 0x40000) off -= 0x80000;
+            // 分支偏移是 imm14 = bits[18:5] (字单位). bits[23:19] 是 b40 (位号低
+            // 5 位), 绝不能混进偏移 —— 否则位号会被当成偏移高位, 目标地址全错.
+            int32_t off = (int32_t)((insn >> 5) & 0x3FFF);
+            if (off & 0x2000) off -= 0x4000;
             const uint64_t target = insn_src + (intptr_t)off * 4;
             const uint32_t rt = insn & 0x1F;
             const uint32_t bit = ((insn >> 19) & 0x1F) | (((insn >> 31) & 1) << 5);
