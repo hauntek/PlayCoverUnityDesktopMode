@@ -14,8 +14,6 @@
 //   11: str  s0, [x19, #0xd0]     ; renderScale 存 +0xd0
 //   签名就是: void set_renderScale(URPAsset* self, float scale)
 //
-// RenderTexture.Create 有 icall 槽位(实测 0x1480d8790), 用槽位替换比 Dobby inline hook
-// 更安全: 只改 __DATA 里的函数指针, 不碰代码页, 不需要 trampoline/重定位.
 #include "runtime.h"
 
 #import <Foundation/Foundation.h>
@@ -71,9 +69,8 @@ static bool DmRtMatches(void* tex, int w, int h) {
 static bool DmRtSetSize(void* tex, int w, int h) {
     void *ew = NULL, *eh = NULL;
     gIl2CppApi.runtime_invoke(sDmRt.setW.info, tex, (void*[]){ &w }, &ew);
-    if (ew) return false;
     gIl2CppApi.runtime_invoke(sDmRt.setH.info, tex, (void*[]){ &h }, &eh);
-    return !eh && DmRtMatches(tex, w, h);
+    return !ew && !eh && DmRtMatches(tex, w, h);
 }
 
 static bool CreateValue(void* tex) {
