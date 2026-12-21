@@ -13,15 +13,16 @@
 //   10: bl   ValidateRenderScale
 //   11: str  s0, [x19, #0xd0]     ; renderScale 存 +0xd0
 //   签名就是: void set_renderScale(URPAsset* self, float scale)
+//
+// RenderTexture.Create 有 icall 槽位(实测 0x1480d8790), 用槽位替换比 Dobby inline hook
+// 更安全: 只改 __DATA 里的函数指针, 不碰代码页, 不需要 trampoline/重定位.
 #include "runtime.h"
 
 #import <Foundation/Foundation.h>
 #include <string.h>
 #include <dlfcn.h>
-#include "dobby.h"
-#include <atomic>
 #include <limits.h>
-#include <pthread.h>
+#include "dobby.h"
 
 #define DM_RS_MULT 2.0f
 #define DM_RT_SCALE 2
@@ -30,12 +31,12 @@
 typedef void (*FnSetRenderScale)(void* self, float scale);
 static FnSetRenderScale orig_setRenderScale;
 
-// 在托管 Create 入口检查 RTUnit，保留实例和 MethodInfo 参数。
-using FnRtCreate = bool (*)(void*, const void*);
-static std::atomic<FnRtCreate> orig_rtCreate{nullptr};
+// RenderTexture.Create 的 icall 槽位替换
+static bool (*orig_create)(void *);
+
 static struct {
     void* klass;
-    Il2CppMethod getName, getW, getH, setW, setH, created;
+    Il2CppMethod allCams, getTarget, getName, getW, getH, setW, setH, release, create, created;
 } sDmRt;
 
 static bool DmRtSize(const uint16_t* s, int len, int& w, int& h) {
@@ -70,58 +71,101 @@ static bool DmRtMatches(void* tex, int w, int h) {
 static bool DmRtSetSize(void* tex, int w, int h) {
     void *ew = NULL, *eh = NULL;
     gIl2CppApi.runtime_invoke(sDmRt.setW.info, tex, (void*[]){ &w }, &ew);
+    if (ew) return false;
     gIl2CppApi.runtime_invoke(sDmRt.setH.info, tex, (void*[]){ &h }, &eh);
-    return !ew && !eh && DmRtMatches(tex, w, h);
+    return !eh && DmRtMatches(tex, w, h);
 }
 
-static bool HookRtCreate(void* tex, const void* method) {
-    // Dobby 写入跳板后才返回原函数，其他线程可能先进入这里。
-    FnRtCreate create = orig_rtCreate.load(std::memory_order_acquire);
-    if (!create) {
-        orig_rtCreate.wait(nullptr);
-        create = orig_rtCreate.load(std::memory_order_acquire);
-    }
-    static bool busy; // 仅主线程读写
-    if (!tex || !pthread_main_np() || busy || gIl2CppApi.object_get_class(tex) != sDmRt.klass)
-        return create(tex, method);
+static bool CreateValue(void* tex) {
 
-    busy = true;
-    struct Reset { bool& flag; ~Reset() { flag = false; } } reset{busy};
+    // 只对 RenderTexture 实例操作
+    if (!tex || gIl2CppApi.object_get_class(tex) != sDmRt.klass) {
+        return orig_create ? orig_create(tex) : false;
+    }
+
     void* exc = NULL;
     void* name = gIl2CppApi.runtime_invoke(sDmRt.getName.info, tex, NULL, &exc);
     int w, h;
-    if (exc || !name || !DmRtSize(gIl2CppApi.string_chars(name), gIl2CppApi.string_length(name), w, h) ||
-        Il2CppInvokeBool(&sDmRt.created, tex, true) || !DmRtMatches(tex, w, h))
-        return create(tex, method);
+    if (!name || exc || !DmRtSize(gIl2CppApi.string_chars(name), gIl2CppApi.string_length(name), w, h) ||
+        Il2CppInvokeBool(&sDmRt.created, tex, true) || !DmRtMatches(tex, w, h)) {
+        return orig_create ? orig_create(tex) : false;
+    }
 
-    if (DmRtSetSize(tex, w * DM_RT_SCALE, h * DM_RT_SCALE) && create(tex, method)) return true;
+    typedef struct { const void* klass; const void* monitor; int32_t length; uint16_t chars[]; } Str;
+    char rtName[129];
+    const int32_t len = ((Str*)name)->length > 128 ? 128 : ((Str*)name)->length;
+    int o = 0;
+    for (int32_t k = 0; k < len; k++) {
+        const uint16_t c = ((Str*)name)->chars[k];
+        rtName[o++] = (c >= 0x20 && c < 0x7F) ? (char)c : '?';
+    }
+    rtName[o] = 0;
+
+    if (DmRtSetSize(tex, w * DM_RT_SCALE, h * DM_RT_SCALE) && orig_create(tex)) {
+        DmLog("scale: %s  %dx%d -> %dx%d", rtName, w, h, w * DM_RT_SCALE, h * DM_RT_SCALE);
+        return true;
+    }
+
     // 改尺寸或创建失败时，仅在仍未分配的情况下恢复原尺寸并重试一次。
-    if (Il2CppInvokeBool(&sDmRt.created, tex, true) || !DmRtSetSize(tex, w, h)) return false;
-    return create(tex, method);
+    if (Il2CppInvokeBool(&sDmRt.created, tex, true) || !DmRtSetSize(tex, w, h)) {
+        DmLog("scale: 回滚失败 tex=%p", tex);
+        return false;
+    }
+
+    bool retry = orig_create(tex);
+    if (retry) {
+        DmLog("scale: %s  %dx%d -> %dx%d 重试成功", rtName, w, h, w, h);
+    } else {
+        DmLog("scale: %s  %dx%d -> 重试失败", rtName, w, h);
+    }
+    return retry;
 }
 
-static void DmInstallRtCreate(void) {
+void DmZzzCreateTraceStart(void) {
     extern Il2CppImage gIl2CppFw;
-    const char* dll = "UnityEngine.CoreModule.dll";
-    if (!gIl2CppApi.object_get_class || !gIl2CppApi.object_unbox ||
-        !gIl2CppApi.string_chars || !gIl2CppApi.string_length || !gIl2CppApi.runtime_invoke) return;
-    sDmRt.klass = Il2CppClass(dll, "UnityEngine", "RenderTexture");
-    sDmRt.getName   = Il2CppResolve(dll, "UnityEngine", "Object", "get_name", 0, NULL);
-    sDmRt.getW      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "get_width", 0, NULL);
-    sDmRt.getH      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "get_height", 0, NULL);
-    sDmRt.setW      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "set_width", 1, NULL);
-    sDmRt.setH      = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "set_height", 1, NULL);
-    sDmRt.created   = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "IsCreated", 0, NULL);
-    Il2CppMethod create = Il2CppResolve(dll, "UnityEngine", "RenderTexture", "Create", 0, NULL);
-    if (!sDmRt.klass || !sDmRt.getName.info || !sDmRt.getW.info || !sDmRt.getH.info ||
-        !sDmRt.setW.info || !sDmRt.setH.info || !sDmRt.created.info ||
-        !create.code || !Il2CppInText(&gIl2CppFw, (uintptr_t)create.code, 16)) return;
 
-    void* original = NULL;
-    if (DobbyHook(create.code, (void*)HookRtCreate, &original) == 0) {
-        orig_rtCreate.store((FnRtCreate)original, std::memory_order_release);
-        orig_rtCreate.notify_all();
-        DmLog("rt: 角色场景渲染目标放大已启动 (x%d)", DM_RT_SCALE);
+    void* urp = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "RenderTexture");
+    if (!urp) { DmLog("scale: 找不到 RenderTexture"); return; }
+
+    void* obj = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "Object");
+    if (!obj) { DmLog("scale: 找不到 Object"); return; }
+
+    sDmRt.klass     = Il2CppClass("UnityEngine.CoreModule.dll", "UnityEngine", "RenderTexture");
+    sDmRt.allCams   = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "Camera", "get_allCameras", 0, NULL);
+    sDmRt.getTarget = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "Camera", "get_targetTexture", 0, NULL);
+    sDmRt.getName   = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "Object", "get_name", 0, NULL);
+    sDmRt.getW      = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "RenderTexture", "get_width", 0, NULL);
+    sDmRt.getH      = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "RenderTexture", "get_height", 0, NULL);
+    sDmRt.setW      = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "RenderTexture", "set_width", 1, NULL);
+    sDmRt.setH      = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "RenderTexture", "set_height", 1, NULL);
+    sDmRt.release   = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "RenderTexture", "Release", 0, NULL);
+    sDmRt.create    = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "RenderTexture", "Create", 0, NULL);
+    sDmRt.created   = Il2CppResolve("UnityEngine.CoreModule.dll", "UnityEngine", "RenderTexture", "IsCreated", 0, NULL);
+
+    const int ok = sDmRt.allCams.info && sDmRt.getTarget.info && sDmRt.getName.info &&
+                   sDmRt.getW.info && sDmRt.getH.info && sDmRt.setW.info && sDmRt.setH.info &&
+                   sDmRt.release.info && sDmRt.create.info && sDmRt.created.info;
+    if (!ok) { DmLog("scale: sDmRt 方法解析失败"); return; }
+
+    // setter
+    Il2CppMethod setter = { NULL, NULL };
+    if (!Il2CppFindMethod(urp, "Create", 0, NULL, &setter) || !setter.info) {
+        DmLog("scale: 找不到 Create");
+    } else {
+        char icall[160] = "";
+        void **slot = Il2CppFindIcallSlot(&gIl2CppFw, setter.info, icall, sizeof icall);
+        if (!slot) {
+            DmLog("scale: RenderTexture.Create 找不到 icall 槽位");
+        } else {
+            void* orig = *slot;
+            if (Il2CppInstallIcallHook(slot, (void*)(uintptr_t)CreateValue, NULL)) {
+                *(void **)&orig_create = orig;
+                DmLog("scale: RenderTexture.Create 已 icall slot=%p orig=%p (%s)",
+                      (void*)slot, orig, icall[0] ? icall : "?");
+            } else {
+                DmLog("scale: RenderTexture.Create icall 失败");
+            }
+        }
     }
 }
 
@@ -158,6 +202,6 @@ void DmZzzRenderScaleTraceStart(void) {
     }
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        DmInstallRtCreate();
+        DmZzzCreateTraceStart();
     });
 }
