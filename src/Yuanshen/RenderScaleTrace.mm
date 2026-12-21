@@ -68,9 +68,6 @@ static uintptr_t GcRsSlide(void) {
     return (uintptr_t)_dyld_get_image_vmaddr_slide(0);
 }
 
-// ---------------------------------------------------------------- 相机
-
-// 只在世界相机存在时应用: 登录界面/加载中改尺寸会干扰游戏自己的初始化.
 static bool GcRsIsWorldCamera(void *camera) {
     static Il2CppMethod getName;
     static bool resolved;
@@ -124,7 +121,6 @@ static int GcRsTierScale(int width) {
     return GC_SCALE_HIGH;
 }
 
-// ===== 临时探测: 在数据段里找 MethodInfo, 反查 CameraTargets 的类名 =====
 // il2cpp MethodInfo 布局 (2017.4 il2cpp-class-internals.h):
 //   +0x00 methodPointer   +0x08 invoker_method   +0x10 name (const char*)
 //   +0x18 declaring_type (Il2CppClass*)
