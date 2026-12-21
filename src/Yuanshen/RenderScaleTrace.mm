@@ -59,9 +59,6 @@ extern "C" int DobbyHook(void *address, void *replacement, void **origin);
 #define GC_SCALE_MEDIUM        833      // 屏幕 x 0.833
 #define GC_SCALE_HIGH          1000     // 屏幕 x 1.000
 
-// 应用间隔: GenshinPadMode 的刷新周期是 0.35s, 这里沿用相近值.
-#define GC_APPLY_INTERVAL 0.35
-
 static int gGcRsScreenW, gGcRsScreenH;
 static int gGcRsTargetsCalls;          // 日志计数, 避免刷屏
 
@@ -71,9 +68,6 @@ static uintptr_t GcRsSlide(void) {
     return (uintptr_t)_dyld_get_image_vmaddr_slide(0);
 }
 
-// ---------------------------------------------------------------- 相机
-
-// 只在世界相机存在时应用: 登录界面/加载中改尺寸会干扰游戏自己的初始化.
 static bool GcRsIsWorldCamera(void *camera) {
     static Il2CppMethod getName;
     static bool resolved;
@@ -127,7 +121,6 @@ static int GcRsTierScale(int width) {
     return GC_SCALE_HIGH;
 }
 
-// ===== 临时探测: 在数据段里找 MethodInfo, 反查 CameraTargets 的类名 =====
 // il2cpp MethodInfo 布局 (2017.4 il2cpp-class-internals.h):
 //   +0x00 methodPointer   +0x08 invoker_method   +0x10 name (const char*)
 //   +0x18 declaring_type (Il2CppClass*)
@@ -188,16 +181,6 @@ static void GcRsCameraTargetsHook(void *a0, void *a1, void *a2, void *a3) {
         ((void (*)(void *, void *, void *, void *))gGcRsCameraTargetsOrig)(a0, a1, a2, a3);
 }
 
-// ---------------------------------------------------------------- 刷新
-
-// 每 0.35s 一次: 仅确认仍在世界场景内.
-// 目标尺寸由 GcRsCameraTargetsHook 按 targets 自身尺寸 x 倍率就地计算,
-// 不依赖 SceneWidth/SceneHeight 等全局变量.
-static void GcRsRefresh(void) {
-    // 只在大世界/登录场景生效; 其它场景的渲染目标交给游戏自己处理.
-    if (!GcRsIsWorldCamera(GcRsMainCamera())) return;
-}
-
 // 取屏幕原生像素尺寸. 优先用游戏自己报告的 UnityEngine.Screen,
 // 拿不到时退回 UIScreen 的 bounds × scale.
 static void GcRsResolveScreen(void) {
@@ -247,8 +230,4 @@ void DmGcRenderScaleStart(void) {
         else
             DmLog("scale: PostProcessLayer.UpdateInnerTarget hook 失败 %p", address);
     }
-
-    [NSTimer scheduledTimerWithTimeInterval:GC_APPLY_INTERVAL repeats:YES block:^(__unused NSTimer *timer) {
-        GcRsRefresh();
-    }];
 }
