@@ -55,6 +55,8 @@ static uintptr_t DmNthTbnzW0(uintptr_t body, size_t span, int nth, uint32_t* out
 }
 
 static int PatchIsShowOnUIInner(void) {
+    static bool patched = false;
+    if (patched) return 1;
     if (!gIsShowOnUI.code) return 0;
     uintptr_t body = Il2CppFollowBranches((uintptr_t)gIsShowOnUI.code);
     Il2CppImage fw;
@@ -83,6 +85,7 @@ static int PatchIsShowOnUIInner(void) {
     if (!Il2CppWriteInstr((void*)a, aNew) || !Il2CppWriteInstr((void*)b, bNew)) {
         DmError("zzzui: IsShowOnUIInner 写入失败"); return 0;
     }
+    patched = true;
     DmLog("zzzui: IsShowOnUIInner 补丁(体内+%#lx/%#lx) -> %08x, %08x",
           (unsigned long)(a - body), (unsigned long)(b - body), aNew, bNew);
     return 1;
