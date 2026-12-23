@@ -155,8 +155,8 @@ void DmZzzCreateTraceStart(void) {
             DmLog("scale: RenderTexture.Create 找不到 icall 槽位");
         } else {
             void* orig = *slot;
+            *(void **)&orig_create = orig;
             if (Il2CppInstallIcallHook(slot, (void*)(uintptr_t)CreateValue, NULL)) {
-                *(void **)&orig_create = orig;
                 DmLog("scale: RenderTexture.Create 已 icall slot=%p orig=%p (%s)",
                       (void*)slot, orig, icall[0] ? icall : "?");
             } else {
