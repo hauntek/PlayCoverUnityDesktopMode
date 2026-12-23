@@ -74,10 +74,11 @@ static bool DmRtSetSize(void* tex, int w, int h) {
 }
 
 static bool CreateValue(void* tex) {
+    if (!tex || !orig_create) return false;
 
     // 只对 RenderTexture 实例操作
-    if (!tex || gIl2CppApi.object_get_class(tex) != sDmRt.klass) {
-        return orig_create ? orig_create(tex) : false;
+    if (gIl2CppApi.object_get_class(tex) != sDmRt.klass) {
+        return orig_create(tex);
     }
 
     void* exc = NULL;
@@ -85,7 +86,7 @@ static bool CreateValue(void* tex) {
     int w, h;
     if (!name || exc || !DmRtSize(gIl2CppApi.string_chars(name), gIl2CppApi.string_length(name), w, h) ||
         Il2CppInvokeBool(&sDmRt.created, tex, true) || !DmRtMatches(tex, w, h)) {
-        return orig_create ? orig_create(tex) : false;
+        return orig_create(tex);
     }
 
     typedef struct { const void* klass; const void* monitor; int32_t length; uint16_t chars[]; } Str;
@@ -103,19 +104,25 @@ static bool CreateValue(void* tex) {
         return true;
     }
 
-    // 改尺寸或创建失败时，仅在仍未分配的情况下恢复原尺寸并重试一次。
-    if (Il2CppInvokeBool(&sDmRt.created, tex, true) || !DmRtSetSize(tex, w, h)) {
-        DmLog("scale: 回滚失败 tex=%p", tex);
-        return false;
+    if (DmRtSetSize(tex, w, h)) {
+        bool retry = orig_create(tex);
+        if (retry) {
+            DmLog("scale: %s  %dx%d -> %dx%d 重试成功", rtName,
+                  w * DM_RT_SCALE, h * DM_RT_SCALE, w, h);
+        } else {
+            DmLog("scale: %s  %dx%d -> 重试失败", rtName, w, h);
+        }
+        return retry;
     }
 
-    bool retry = orig_create(tex);
-    if (retry) {
-        DmLog("scale: %s  %dx%d -> %dx%d 重试成功", rtName, w, h, w, h);
-    } else {
-        DmLog("scale: %s  %dx%d -> 重试失败", rtName, w, h);
+    if (Il2CppInvokeBool(&sDmRt.created, tex, true)) {
+        DmLog("scale: %s 回滚失败但已分配 %dx%d", rtName,
+              Il2CppInvokeInt(&sDmRt.getW, tex), Il2CppInvokeInt(&sDmRt.getH, tex));
+        return true;
     }
-    return retry;
+
+    DmLog("scale: %s 创建失败且未分配", rtName);
+    return false;
 }
 
 void DmZzzCreateTraceStart(void) {
