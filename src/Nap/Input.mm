@@ -350,10 +350,17 @@ static void GcPointerGained(void) {
     }
 }
 // 通用 Cursor 层每次同步后调用: 锁定时把 legacy 鼠标位置停在屏幕中心
+// 每次切换时清掉虚拟鼠标残留按键状态.
 static void ZzzAfterCursorSync(void) {
-    if (Il2CppPointerIsLocked() && gSW > 0 && gSH > 0) {
-        gPosX = (float)(gSW / 2);
-        gPosY = (float)(gSH / 2);
+    if (Il2CppPointerIsLocked()) {
+        if (gSW > 0 && gSH > 0) {
+            gPosX = (float)(gSW / 2);
+            gPosY = (float)(gSH / 2);
+        }
+    } else {
+        sButtons = 0;
+        sBtnDown = 0;
+        sBtnUp = 0;
     }
 }
 
