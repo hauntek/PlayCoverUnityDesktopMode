@@ -358,9 +358,7 @@ static void ZzzAfterCursorSync(void) {
             gPosY = (float)(gSH / 2);
         }
     } else {
-        sButtons = 0;
-        sBtnDown = 0;
-        sBtnUp = 0;
+        sButtons = 0; sBtnDown = 0; sBtnUp = 0;
     }
 }
 
