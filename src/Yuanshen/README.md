@@ -236,6 +236,18 @@ cursor -> 窗口内容区相对位置 -> Screen 像素坐标
 点击内容区时，左/右键根据是否锁定成对吞放：锁定态按下会吞掉事件并在抬起时一并吞掉，
 避免系统重新合成触摸导致卡键或两套坐标打架；未锁定时事件放行给 AppKit。
 
+### 4.6 鼠标图案（embedded cursor）
+
+`InstallGameCursor()` 把内嵌的 64×64 PNG（`GcCursorPNG`）做成 `NSCursor`，用
+`method_setImplementation` 替换 `NSCursor.set`：
+
+- **指针未锁定（UI 模式）且鼠标在游戏窗口内容区内** → 显示游戏图案；
+- 否则 → 恢复系统箭头；
+- 同时禁用窗口的 `cursorRects`，避免 AppKit 自己设 `arrowCursor` 把游戏指针顶掉
+  （表现为“时而是 PNG 时而是系统箭头”）。
+
+日志：`gcin: cursor 已安装 (embedded)`。
+
 ## 5. 滚轮
 
 NSEvent `scrollWheel`：
@@ -323,6 +335,7 @@ cursor: hook set_visible    dobby code=0x... orig=0x...
 cursor: hook get_visible    dobby code=0x... orig=0x...
 cursor: hook get_lockState  dobby code=0x... orig=0x...
 cursor: hook set_lockState  dobby code=0x... orig=0x...
+gcin: cursor 已安装 (embedded)
 gcin: NSEvent monitor 已安装
 ptr: 通用指针锁定已安装
 gcin: 安装完成 hooks=4 rewired=5
