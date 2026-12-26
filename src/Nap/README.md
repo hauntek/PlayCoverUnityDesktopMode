@@ -256,6 +256,18 @@ Il2CppCursorWantsLock()   // (!visible || lockState == Locked) ? 锁定 : 释放
 监视器在**前台且有 keyWindow** 的门控通过后才会处理这些事件；窗口没有 `keyWindow`（例如只
 点了标题栏、窗口不是 key）时事件原样交回 AppKit。
 
+### 4.6 鼠标图案（embedded cursor）
+
+`InstallGameCursor()` 把内嵌的 64×64 PNG（`ZzzCursorPNG`）做成 `NSCursor`，用
+`method_setImplementation` 替换 `NSCursor.set`：
+
+- **指针未锁定（UI 模式）且鼠标在游戏窗口内容区内** → 显示游戏图案；
+- 否则 → 恢复系统箭头；
+- 同时禁用窗口的 `cursorRects`，避免 AppKit 自己设 `arrowCursor` 把游戏指针顶掉
+  （表现为“时而是 PNG 时而是系统箭头”）。
+
+日志：`zzzin: cursor 已安装 (embedded)`。
+
 ## 5. 滚轮
 
 监视器的 `scrollWheel` 分支：
@@ -336,11 +348,12 @@ zzzin: Add3=... From=... Queue=...
 zzzin: screen=...
 zzzin: 虚拟鼠标就绪 ...
 zzzin: 虚拟键盘就绪 ...
+zzzin: cursor 已安装 (embedded)
 zzzin: NSEvent monitor 已安装
 ptr: 通用指针锁定已安装
 zzzin: 安装完成 hooks=8
 scale: UniversalRenderPipelineAsset.set_renderScale 已 hook ...
-rt: 角色场景渲染目标放大已启动 (x2)
+scale: RenderTexture.Create 已 icall slot=... orig=... (...)
 ```
 
 常见失败：
@@ -353,6 +366,7 @@ rt: 角色场景渲染目标放大已启动 (x2)
 | `zzzin: AddDevice Mouse 第 n 次为空` | InputSystem 还没就绪，帧泵会重试 |
 | `zzzin: 鼠标格式不符` | StateEvent 布局不是预期的 `MOUS` |
 | `zzzin: Cursor 状态层安装失败` | 核心 Cursor 层没装齐，本次 `Install()` 失败并重试 |
+| `scale: RenderTexture.Create 找不到 icall 槽位` | `RenderTexture.Create` 形状变化或 `gIl2CppFw` 镜像为空 |
 
 ## 9. 已知边界
 
