@@ -236,7 +236,7 @@ cursor -> 窗口内容区相对位置 -> Screen 像素坐标
 点击内容区时，左/右键根据是否锁定成对吞放：锁定态按下会吞掉事件并在抬起时一并吞掉，
 避免系统重新合成触摸导致卡键或两套坐标打架；未锁定时事件放行给 AppKit。
 
-### 4.6 鼠标图案（embedded cursor）
+### 4.5 鼠标图案（embedded cursor）
 
 `InstallGameCursor()` 把内嵌的 64×64 PNG（`GcCursorPNG`）做成 `NSCursor`，用
 `method_setImplementation` 替换 `NSCursor.set`：
